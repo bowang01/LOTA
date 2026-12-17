@@ -1,0 +1,37 @@
+# HTTP and API conventions
+
+## Existing behaviour
+
+Current MVC controllers use area routes, Identity roles, views and JSON responses. Responses and error handling are not yet uniform. These endpoints have not been audited for college isolation.
+
+## Direction for new APIs
+
+Design API contracts independently of Razor views; use explicit request and response DTOs, validation and consistent HTTP status codes. Document the authentication and error contract when implemented. Authorize the requested college against the authenticated user's active membership before querying or changing tenant data. A supplied college identifier is a selector, not proof of permission. Tests must cover unauthorized and cross-college requests.
+
+`GET /api/session` returns the currently authenticated Identity user's ID and name. It uses the existing Identity cookie and returns HTTP 401 when unauthenticated; API authorization failures return HTTP 403 rather than a browser redirect. This endpoint does not provide college selection or tenant access.
+
+The React login uses the existing Identity cookie with `GET /api/auth/csrf`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/change-password` and `POST /api/auth/logout`. POST requests require the antiforgery cookie and `X-CSRF-TOKEN` request header. Fetch a new token after authentication state changes. `me` reports the user's Identity roles and whether they must change their password; the React client presents the change form before its signed-in screen. This UI restriction is not a replacement for server-side enforcement on every legacy endpoint. Password recovery remains in the Identity portal; two-factor sign-in is not implemented in the React client.
+
+`GET /api/colleges` lists the signed-in user's active college memberships and their college-specific roles. `GET /api/colleges/{id}/access` verifies that user's active membership on the server and returns 403 for a non-member or inactive college. These endpoints do not make the existing global Admin API or MVC pages tenant-isolated. Do not use a client-selected college or global Identity role as proof of access to business data.
+
+`GET /api/colleges/{id}/members` requires an active Admin role in that specific college; it never uses the global Identity role as a substitute. `CollegeAuthorize` provides this check for new college-scoped endpoints. Callers must still restrict data queries and writes to the authorized college.
+
+`GET /api/colleges/{id}/workspace/{courses|qualifications|trimesters|students|tutors}` requires the college Admin role and scopes results to that college. Student and tutor lists come from active college memberships.
+
+College workspace writes require the college Admin role and antiforgery token. They derive ownership from the authorized route and validate related records against the same college. The new workspace supports course, qualification, trimester, offering, enrolment and learning outcome management; legacy business writes remain restricted.
+
+`POST /api/colleges/{id}/workspace/members` assigns an existing active account a Student or Tutor role in that college. `POST /api/colleges/{id}/workspace/members/new` creates a new account and membership atomically, with a mandatory first-login password change. Both require college Admin membership and antiforgery validation; privileged platform and school accounts cannot be assigned via the existing-member endpoint. Account profile identifiers remain global, not college-specific.
+
+`GET /api/colleges/{id}/student/results` requires the college Student role and selects the student from the authenticated identity. Tutor offering and assessment reads require the college Tutor role and the requesting tutor to be assigned to the offering. Score-sheet reads and writes require college Admin or the assigned college Tutor. Student enrolment, college ownership, outcome mappings and score limits are validated server-side; tutor edits are blocked for an offering containing retakes. A failing active outcome score can be superseded by a retake, retaining the prior score in history.
+
+College Admin can remove Student or Tutor roles only when the user has no active enrolments or assigned active offerings respectively. Enrolment removal is scoped to the college and is rejected when assessment scores exist. These operations do not delete the global account or the user's memberships in other colleges.
+
+`GET` and `POST /api/school/colleges` and `POST /api/school/colleges/{id}/administrators` require an active `SuperAdmin` Identity role checked against the current user store and a completed password change. Mutations require antiforgery validation. Assigning an existing college administrator requires an active account; super administrator accounts are rejected. Adding another college disables legacy business endpoints until data isolation is completed.
+
+`POST /api/school/colleges/{id}/administrators/new` creates a separate active account with a temporary password and a college-specific Admin membership in one transaction. It does not grant a global Identity Admin role; the new account must change its password before accessing college endpoints.
+
+`GET /api/school/colleges/{id}/administrators` lists administrators of the selected college. `DELETE /api/school/colleges/{id}/administrators/{userId}` removes only that college's Admin role; the account, other college roles and memberships are preserved. Both require the school super administrator role; deletion also requires an antiforgery token.
+
+`PUT /api/school/colleges/{id}/status` enables or disables a college. It requires the school super administrator role and an antiforgery token. Disabled colleges reject college-scoped access without deleting their memberships or business records.
+
+For local setup, `bootstrap-platform-admin.ps1` grants the configured `.env` account the `SuperAdmin` role once; it stops if another super administrator already exists. Super administrators are denied legacy college business and college membership endpoints, even if they retain an old global Admin role.

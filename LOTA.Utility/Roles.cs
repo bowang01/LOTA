@@ -11,6 +11,7 @@ namespace LOTA.Utility
         public const string Role_Admin = "Admin";
         public const string Role_Tutor = "Tutor";
         public const string Role_Student = "Student";
+        public const string Role_SuperAdmin = "SuperAdmin";
         
     }
 }

@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LOTA.Model
 {
-    public class StudentAssessmentScore
+    public partial class StudentAssessmentScore
     {
         [Key]
         public string Id { get; set; }

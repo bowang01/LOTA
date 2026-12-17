@@ -19,7 +19,7 @@ namespace LOTA.DataAccess.Data
             var configuration = scope.ServiceProvider.GetService<IConfiguration>();
             var logger = scope.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger("IdentitySeeder");
 
-            string[] roles = { Roles.Role_Admin, Roles.Role_Tutor, Roles.Role_Student };
+            string[] roles = { Roles.Role_Admin, Roles.Role_Tutor, Roles.Role_Student, Roles.Role_SuperAdmin };
             foreach (var role in roles)
             {
                 if (!roleManager.RoleExistsAsync(role).GetAwaiter().GetResult())
@@ -69,7 +69,7 @@ namespace LOTA.DataAccess.Data
             var result = userManager.CreateAsync(newAdmin, adminPassword).GetAwaiter().GetResult();
             if (result.Succeeded)
             {
-                userManager.AddToRoleAsync(newAdmin, Roles.Role_Admin).GetAwaiter().GetResult();
+                userManager.AddToRoleAsync(newAdmin, Roles.Role_SuperAdmin).GetAwaiter().GetResult();
                 logger?.LogInformation("Admin account created: {Email}", adminEmail);
                 Console.WriteLine($"Admin account created: {adminEmail}");
             }

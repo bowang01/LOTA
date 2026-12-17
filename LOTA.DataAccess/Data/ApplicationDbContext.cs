@@ -23,11 +23,39 @@ namespace LOTA.DataAccess.Data
         public DbSet<StudentLOScore> StudentLOScore { get; set; }
         public DbSet<Trimester> Trimester { get; set; }
         public DbSet<TrimesterCourse> TrimesterCourse { get; set; }
+        public DbSet<College> Colleges { get; set; }
+        public DbSet<CollegeMembership> CollegeMemberships { get; set; }
+        public DbSet<CollegeMembershipRole> CollegeMembershipRoles { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
 
             base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<College>().HasIndex(c => c.Code).IsUnique();
+            modelBuilder.Entity<CollegeMembership>().HasKey(m => new { m.CollegeId, m.UserId });
+            modelBuilder.Entity<CollegeMembership>().HasOne(m => m.College).WithMany(c => c.Memberships)
+                .HasForeignKey(m => m.CollegeId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CollegeMembership>().HasOne(m => m.User).WithMany()
+                .HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CollegeMembershipRole>().HasKey(r => new { r.CollegeId, r.UserId, r.Role });
+            modelBuilder.Entity<CollegeMembershipRole>().HasOne(r => r.Membership).WithMany(m => m.Roles)
+                .HasForeignKey(r => new { r.CollegeId, r.UserId }).OnDelete(DeleteBehavior.Cascade);
+
+            foreach (var type in new[] { typeof(Assessment), typeof(AssessmentType), typeof(AssessmentLearningOutcome),
+                typeof(Course), typeof(LearningOutcome), typeof(Qualification), typeof(QualificationType),
+                typeof(StudentCourse), typeof(StudentAssessmentScore), typeof(StudentLOScore), typeof(Trimester), typeof(TrimesterCourse) })
+            {
+                modelBuilder.Entity(type).HasOne(typeof(College)).WithMany().HasForeignKey(nameof(ICollegeOwned.CollegeId)).OnDelete(DeleteBehavior.Restrict);
+            }
+            modelBuilder.Entity<Course>().HasIndex(x => new { x.CollegeId, x.CourseCode }).IsUnique().HasFilter("[CollegeId] IS NOT NULL");
+            modelBuilder.Entity<Qualification>().HasIndex(x => new { x.CollegeId, x.QualificationName }).IsUnique().HasFilter("[CollegeId] IS NOT NULL");
+            modelBuilder.Entity<QualificationType>().HasIndex(x => new { x.CollegeId, x.QualificationTypeName }).IsUnique().HasFilter("[CollegeId] IS NOT NULL");
+            modelBuilder.Entity<AssessmentType>().HasIndex(x => new { x.CollegeId, x.AssessmentTypeName }).IsUnique().HasFilter("[CollegeId] IS NOT NULL");
+            modelBuilder.Entity<Trimester>().HasIndex(x => new { x.CollegeId, x.AcademicYear, x.TrimesterNumber }).IsUnique().HasFilter("[CollegeId] IS NOT NULL");
+            modelBuilder.Entity<TrimesterCourse>().HasIndex(x => new { x.CollegeId, x.CourseId, x.TrimesterId }).IsUnique().HasFilter("[CollegeId] IS NOT NULL");
+            modelBuilder.Entity<StudentCourse>().HasIndex(x => new { x.CollegeId, x.CourseOfferingId, x.StudentId }).IsUnique().HasFilter("[CollegeId] IS NOT NULL");
+            modelBuilder.Entity<StudentAssessmentScore>().HasIndex(x => new { x.CollegeId, x.AssessmentId, x.StudentId }).IsUnique().HasFilter("[CollegeId] IS NOT NULL");
 
             modelBuilder.Entity<StudentCourse>()
                 .HasOne(sc => sc.TrimesterCourse)

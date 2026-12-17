@@ -9,6 +9,8 @@
 **/*.suo
 **/appsettings.Development.json
 **/node_modules
+frontend/dist
+.local-tools
 LOTA.Test
 .git
 .gitignore

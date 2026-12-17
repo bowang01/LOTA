@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace LOTA.Model
 {
-    public class StudentCourse
+    public partial class StudentCourse
     {
         [Key]
         public string Id { get; set; }

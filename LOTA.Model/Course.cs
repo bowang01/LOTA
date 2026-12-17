@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace LOTA.Model
 {
-    public class Course
+    public partial class Course
     {
         [Key]
         public string Id { get; set; }

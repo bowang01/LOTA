@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace LOTA.Model
 {
-    public class Qualification
+    public partial class Qualification
     {
         [Key]
         public string Id { get; set; }
@@ -34,7 +34,7 @@ namespace LOTA.Model
     }
 
 
-    public class QualificationType 
+    public partial class QualificationType
     {
         [Key]
         public string Id { get; set; }

@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace LOTA.Model
 {
-    public class AssessmentLearningOutcome
+    public partial class AssessmentLearningOutcome
     {
         [Key]
         public string? Id { get; set; }

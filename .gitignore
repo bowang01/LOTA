@@ -372,3 +372,5 @@ serviceDependencies.json
 # Local Docker secrets
 .env
 .env.local
+/local-login.md
+.local-tools/

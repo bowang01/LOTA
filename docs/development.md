@@ -1,0 +1,31 @@
+# Development
+
+The solution targets .NET 8 and uses SQL Server. Configuration is provided through ASP.NET Core configuration and environment variables; `.env.example` documents Docker variables. Do not commit secrets.
+
+From the repository root:
+
+```sh
+dotnet restore LOTA.sln
+dotnet build LOTA.sln --no-restore
+dotnet test LOTA.sln --no-restore
+```
+
+## Docker
+
+Install Docker Desktop, copy `.env.example` to `.env`, and replace the example passwords. Create the external network once with `docker network create proxy` (skip this if it already exists). Then run:
+
+```sh
+docker compose up --build -d
+docker compose ps
+docker compose logs -f
+```
+
+The React frontend is at `http://localhost:3000`; the existing MVC application is at `http://localhost:8080`. The frontend proxies Identity and API requests to the backend under the same origin. SQL Server is accessible to the backend over the Compose network and persists in the existing `lota_sql_data` volume. Use `docker compose down` to stop services; do not add `-v` if you want to retain the database. The configured account created on a fresh deployment receives `SuperAdmin`. For an existing local account, `bootstrap-platform-admin.ps1` can assign that role; super administrators cannot use the legacy college business endpoints. College administration and business isolation are still in progress.
+
+For a local database client, connect to `127.0.0.1` on port `1433` using SQL Server authentication, user `sa`, the `MSSQL_SA_PASSWORD` from `.env`, and database `LOTA_db`. Accept/trust the server certificate in the client. To avoid a local port conflict, set `MSSQL_HOST_PORT` in `.env` and recreate the SQL Server container. This port is bound to the local machine only.
+
+The application applies EF Core migrations on startup. Check the database target and back up existing data before starting against an existing database. The external `proxy` network and backend port remain in place for the existing Hostinger deployment. Publishing the React frontend externally requires configuring the deployment's reverse proxy and HTTPS; it is not switched over automatically.
+
+The college uniqueness migration adds unique indexes for course codes, qualification/type names, trimester, offering, enrolment and assessment-score combinations within a college. Check and resolve duplicates in an existing database before applying it; otherwise migration will fail rather than discard records.
+
+For frontend work outside Docker, run `npm ci` and `npm run dev` in `frontend`; the development server proxies API and legacy portal routes to the backend HTTP launch profile at `http://localhost:5002`. The React login and auth API use the same-origin Identity cookie; password recovery remains on the legacy portal. The `auth-smoke-test.ps1` script exercises local login, logout and CSRF handling using the admin credentials in `.env` against `http://localhost:3000`.
