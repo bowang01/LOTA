@@ -40,7 +40,7 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
             .ThenByDescending(o => o.Trimester.AcademicYear).ThenByDescending(o => o.Trimester.TrimesterNumber)
             .Select(o => new
             {
-                o.Id, o.CourseId, o.Course.CourseCode, o.Course.CourseName, o.Trimester.AcademicYear, o.Trimester.TrimesterNumber,
+                o.Id, o.ExpectedAssessmentCount, o.CourseId, o.Course.CourseCode, o.Course.CourseName, o.Trimester.AcademicYear, o.Trimester.TrimesterNumber,
                 Current = o.TrimesterId == latest, Active = o.IsActive == true,
                 Assessments = o.Assessments.Where(a => a.CollegeId == collegeId && a.TrimesterId == o.TrimesterId
                     && a.AssessmentType.CollegeId == collegeId)
@@ -105,6 +105,8 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
         if (await db.LearningOutcome.CountAsync(lo => ids.Contains(lo.Id) && lo.CollegeId == collegeId && lo.CourseId == offering.CourseId, cancellationToken) != ids.Length)
             return BadRequest(new { message = "Learning outcomes must belong to this course and college." });
         var weights = await db.Assessment.Where(a => a.CollegeId == collegeId && a.CourseOfferingId == offeringId).Select(a => a.Weight).ToListAsync(cancellationToken);
+        if (weights.Count >= offering.ExpectedAssessmentCount)
+            return Conflict(new { message = "This offering already has all planned assessments." });
         var weight = weights.Sum();
         if (weight + request.Weight > 100m) return Conflict(new { message = "Total assessment weight cannot exceed 100%." });
         var assessment = new Assessment { Id = Guid.NewGuid().ToString(), CollegeId = collegeId, CourseOfferingId = offeringId,
@@ -148,10 +150,9 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
         if (offering is null || !await CanManage(collegeId, offering.TutorId, offering.IsActive == true, cancellationToken)) return NotFound();
         var assessment = await db.Assessment.SingleOrDefaultAsync(a => a.Id == assessmentId && a.CollegeId == collegeId && a.CourseOfferingId == offeringId && a.TrimesterId == offering.TrimesterId && a.AssessmentType.CollegeId == collegeId, cancellationToken);
         if (assessment is null) return NotFound();
-        if (await db.StudentAssessmentScore.AnyAsync(s => s.AssessmentId == assessmentId, cancellationToken)
-            || await db.StudentLOScore.AnyAsync(s => s.AssessmentLearningOutcome.AssessmentId == assessmentId, cancellationToken))
-            return Conflict(new { message = "Assessment cannot be edited after student scores exist." });
-        if (!await WithinOutcomeLimit(collegeId, request, cancellationToken))
+        var hasScores = await db.StudentAssessmentScore.AnyAsync(s => s.AssessmentId == assessmentId, cancellationToken)
+            || await db.StudentLOScore.AnyAsync(s => s.AssessmentLearningOutcome.AssessmentId == assessmentId, cancellationToken);
+        if (!hasScores && !await WithinOutcomeLimit(collegeId, request, cancellationToken))
             return BadRequest(new { message = "A tutor can allocate up to 100 points per learning outcome." });
         if (!await db.AssessmentType.AnyAsync(t => t.Id == request.TypeId && t.CollegeId == collegeId, cancellationToken))
             return BadRequest(new { message = "Select an assessment type in this college." });
@@ -162,6 +163,9 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
         if (weights.Sum() + request.Weight > 100m) return Conflict(new { message = "Total assessment weight cannot exceed 100%." });
         var mappings = await db.AssessmentLearningOutcome.Where(m => m.AssessmentId == assessmentId).ToListAsync(cancellationToken);
         if (mappings.Any(m => m.CollegeId != collegeId)) return Conflict(new { message = "Assessment learning outcome ownership is inconsistent." });
+        if (hasScores && (assessment.Score != request.Score || mappings.Count != request.Outcomes.Count
+            || mappings.Any(m => !request.Outcomes.Any(o => o.LearningOutcomeId == m.LOId && o.Score == m.Score))))
+            return Conflict(new { message = "The assessment score and learning outcomes cannot be changed after student scores exist." });
         foreach (var mapping in mappings.Where(m => !ids.Contains(m.LOId))) db.AssessmentLearningOutcome.Remove(mapping);
         foreach (var item in request.Outcomes)
         {

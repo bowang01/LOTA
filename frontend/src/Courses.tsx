@@ -138,6 +138,7 @@ function Editor({ current, path, tutor, qualifications, close, saved }: {
   current?: Course; path: string; tutor: boolean; qualifications: Qualification[]; close: () => void; saved: () => void
 }) {
   const [name, setName] = useState(current?.courseName ?? '')
+  const [count, setCount] = useState(String(current?.expectedAssessmentCount ?? ''))
   const [code, setCode] = useState(current?.courseCode ?? '')
   const [qualificationId, setQualification] = useState(current?.qualificationId ?? null)
   const [description, setDescription] = useState(current?.description ?? '')
@@ -147,7 +148,7 @@ function Editor({ current, path, tutor, qualifications, close, saved }: {
   }
   async function submit() {
     const url = path + (current ? '/' + encodeURIComponent(current.id) : '')
-    await write(url, current ? 'PUT' : 'POST', tutor ? { description, outcomes } : { name, code, qualificationId, description, outcomes })
+    await write(url, current ? 'PUT' : 'POST', tutor ? { description, outcomes } : { name, code, expectedAssessmentCount: Number(count), qualificationId, description, outcomes })
     saved()
   }
   return <CourseDialog wide title={current ? 'Edit Course' : 'Add Course'} action={current ? 'Update' : 'Add'}
@@ -156,6 +157,9 @@ function Editor({ current, path, tutor, qualifications, close, saved }: {
     <SimpleGrid cols={{ base: 1, sm: 2 }}>
       <TextInput label="Course Name" required={!tutor} readOnly={tutor} maxLength={100} value={name} onChange={e => setName(e.currentTarget.value)} />
       <TextInput label="Course Code" required={!tutor} readOnly={tutor} maxLength={50} value={code} onChange={e => setCode(e.currentTarget.value)} />
+      <TextInput label="Number of Assessments" type="number" required={!tutor} readOnly={tutor} min={1} step={1}
+        description={current && !tutor ? 'Changes apply to future offerings only.' : undefined}
+        value={count} onChange={e => setCount(e.currentTarget.value)} />
       {tutor && <TextInput label="Level" value={current?.level || 'N/A'} readOnly />}
       {tutor ? <TextInput label="Qualification" readOnly value={current?.qualificationName ?? 'N/A'} /> :
         <Select label="Qualification" searchable required placeholder="Select Qualification" value={qualificationId} onChange={setQualification}

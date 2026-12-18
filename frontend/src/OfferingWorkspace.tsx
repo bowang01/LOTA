@@ -4,7 +4,7 @@ import { CourseDialog, Icon } from './CourseControls'
 import { useRecords, write } from './courseApi'
 import type { AssessmentGroup } from './AssessmentManager'
 import ScoreSheet, { type Sheet } from './ScoreSheet'
-import { passed, percentage, sumMarks } from './resultMath'
+import { passed, percentage, courseResult } from './resultMath'
 
 type Student = Sheet['students'][number]
 type Mark = Sheet['outcomes'][number] & {
@@ -75,11 +75,10 @@ function Results({ group, collegeId, base }: { group: AssessmentGroup; collegeId
   if (!sheets) return <Loader />
   const students = sheets[0].students
   const records = sheets.map(sheet => new Map(sheet.scores.map(row => [row.studentId, row])))
-  const maximum = sumMarks(assessments.map(a => a.score))
   return <>
     <Paper p="md" shadow="sm" radius="md">
       <Group justify="space-between">
-        <Title order={3} fz={24}><span style={{ color: '#0d6efd' }}><Icon name="graduation-cap" /></span> Student LO Results - {group.courseName}</Title>
+        <Title order={3} fz={24}><span style={{ color: '#0d6efd' }}><Icon name="graduation-cap" /></span> Student LO Results - {group.courseName} ({assessments.length}/{group.expectedAssessmentCount} assessments)</Title>
         <Badge color="#198754" tt="none" size="lg">{students.length} Students</Badge>
       </Group>
       <Text c="dimmed" size="sm" mt="xs">{assessments.map(a => a.assessmentName + ' ' + a.weight + '%').join(' · ')}</Text>
@@ -103,7 +102,6 @@ function Results({ group, collegeId, base }: { group: AssessmentGroup; collegeId
           </Table.Thead>
           <Table.Tbody>{students.map(student => {
             const rows = records.map(map => map.get(student.studentId))
-            const total = sumMarks(rows.map(r => r?.status === 'NotAttended' ? 0 : r?.totalScore ?? 0))
             const byOutcome = new Map<string, Mark[]>()
             const columns = sheets.map((sheet, i) => sheet.outcomes.map(o => {
               const history = rows[i]?.scores.filter(s => s.assessmentLearningOutcomeId === o.id) ?? []
@@ -113,40 +111,42 @@ function Results({ group, collegeId, base }: { group: AssessmentGroup; collegeId
               if (o.maximum > 0) byOutcome.set(o.loId, [...(byOutcome.get(o.loId) ?? []), mark])
               return mark
             }))
-            const complete = maximum > 0 && rows.every(Boolean) && columns.every(marks => marks.length && marks.every(m => m.absent || !m.maximum || m.score != null))
-            const pass = passed(total, maximum)
+            const { total, maximum, complete, eligible, successful, status } = courseResult(group.expectedAssessmentCount,
+              assessments.map((a, i) => ({ absent: rows[i]?.status === 'NotAttended', original: rows[i]?.totalScore,
+                maximum: a.score, outcomes: columns[i] })))
             return <Table.Tr key={student.studentId}>
               <Table.Td><Text fw={600}>{student.firstName} {student.lastName}</Text><Text size="sm" c="dimmed">{student.studentNo || student.email}</Text></Table.Td>
               {columns.map((marks, i) => <Fragment key={assessments[i].id}>
                 {!marks.length ? <Table.Td>—</Table.Td> : rows[i]?.status === 'NotAttended' ?
-                  <Table.Td colSpan={marks.length}><Badge color="orange" tt="none">Not Attended</Badge></Table.Td>
+                  <Table.Td colSpan={marks.length}><Badge color="orange" tt="none">N/A (Not Attended)</Badge></Table.Td>
                   : marks.map(m => <Table.Td key={m.id}><MarkCell mark={m} /></Table.Td>)}
               </Fragment>)}
-              <Table.Td>{complete ? <Stack gap={4} align="center">
+              <Table.Td>{complete && maximum > 0 ? <Stack gap={4} align="center">
                 <Text fw={700}>{total}/{maximum}</Text>
-                <Text c={pass ? 'green' : 'red'} fw={600}>{percentage(total, maximum)}</Text>
-                <Badge color={pass ? 'green' : 'red'} tt="none">{pass ? 'Course Passed' : 'Course Failed'}</Badge>
-              </Stack> : 'Pending'}</Table.Td>
+                <Text c={eligible ? 'green' : 'red'} fw={600}>{percentage(total, maximum)}</Text>
+                <Badge color={successful ? 'green' : 'red'} tt="none">{status}</Badge>
+              </Stack> : status}</Table.Td>
               <Table.Td><Stack gap="xs">{Array.from(byOutcome.entries()).sort((a,b) => a[1][0].name.localeCompare(b[1][0].name)).map(([id, marks]) => {
-                const missing = marks.some(m => m.score == null && !m.absent)
-                const absent = marks.some(m => m.absent)
-                const failed = marks.filter(m => m.score != null && !passed(m.score, m.maximum))
-                const retake = marks.some(m => m.retake)
-                const ok = !failed.length && !absent
+                const applicable = marks.filter(m => !m.absent)
+                const missing = applicable.some(m => m.score == null)
+                const failed = applicable.filter(m => m.score != null && !passed(m.score, m.maximum))
+                const editable = applicable.filter(m => m.retake || failed.includes(m))
+                const retake = applicable.some(m => m.retake)
+                const ok = !failed.length
                 return <Group key={id} gap="xs" wrap="nowrap">
                   <Text fw={600} size="sm">{marks[0].name}</Text>
-                  <Badge color={missing ? 'gray' : ok ? 'green' : 'red'} variant="light">
-                    {missing ? 'Pending' : (retake ? 'Retake ' : '') + (ok ? 'Passed' : 'Failed')}
+                  <Badge color={!applicable.length || missing ? 'gray' : ok ? 'green' : 'red'} variant="light">
+                    {!applicable.length ? 'N/A' : missing ? 'Pending' : (retake ? 'Retake ' : '') + (ok ? 'Passed' : 'Failed')}
                   </Badge>
-                  {complete && pass && !absent && !retake && failed.length > 0 &&
-                    <Button size="compact-xs" color="#198754" leftSection={<Icon name="redo" />} onClick={() => setDialog({ student, marks: failed })}>Retake</Button>}
+                  {eligible && editable.length > 0 &&
+                    <Button size="compact-xs" color="#198754" leftSection={<Icon name="redo" />} onClick={() => setDialog({ student, marks: editable })}>{retake ? 'Edit Result' : 'Enter Result'}</Button>}
                 </Group>
               })}</Stack></Table.Td>
             </Table.Tr>
           })}</Table.Tbody>
         </Table>
       </Paper>}
-    <Text size="sm" c="dimmed">Overall scores use original marks. Each learning outcome needs at least 50% in every assessment.</Text>
+    <Text size="sm" c="dimmed">Overall scores use original marks. Absent assessments are excluded. Each applicable outcome needs at least 50%.</Text>
     {edit && <Modal opened size="95%" title="LO Scores" onClose={() => reload()}>
       <ScoreSheet collegeId={collegeId} assessmentId={edit} onClose={() => reload()} />
     </Modal>}
@@ -169,7 +169,7 @@ function MarkCell({ mark }: { mark: Mark }) {
 }
 
 function RetakeForm({ data, close, done, url }: { data: Retake; close: () => void; done: () => void; url: string }) {
-  const [values, setValues] = useState<Record<string, string>>({})
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(data.marks.map(m => [m.id, m.retake ? String(m.score) : ''])))
   const valid = data.marks.every(m => values[m.id]?.trim() && Number(values[m.id]) >= 0 && Number(values[m.id]) <= m.maximum)
   return <CourseDialog title={'Retake - ' + data.marks[0].name} action="Save Retake Scores" disabled={!valid} close={close}
     submit={async () => {
@@ -180,7 +180,7 @@ function RetakeForm({ data, close, done, url }: { data: Retake; close: () => voi
     {data.marks.map(m => <Paper key={m.id} p="sm" withBorder>
       <Text fw={600}>{m.assessment}</Text>
       <Text size="sm">Current Score: {m.score}/{m.maximum} ({percentage(m.score!, m.maximum)})</Text>
-      <TextInput mt="xs" label="New Score" type="number" placeholder="Enter new score" required min={0} max={m.maximum} step="0.01"
+      <TextInput mt="xs" label="Final Retake Score" type="number" placeholder="Enter new score" required min={0} max={m.maximum} step="0.01"
         value={values[m.id] ?? ''} onChange={e => setValues({ ...values, [m.id]: e.currentTarget.value })} />
     </Paper>)}
   </CourseDialog>

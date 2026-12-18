@@ -39,11 +39,10 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
             && db.BusinessMemberships.Any(m => m.CollegeId == collegeId && m.UserId == s.StudentId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student)))
             .Select(s => new { s.StudentId, s.Student.FirstName, s.Student.LastName, s.Student.Email, s.Student.StudentNo }).ToListAsync(cancellationToken);
         var studentIds = students.Select(s => s.StudentId).ToArray();
-        var scores = await db.StudentAssessmentScore.AsNoTracking().Where(s => s.CollegeId == collegeId && s.AssessmentId == assessmentId && studentIds.Contains(s.StudentId))
+        var scores = await db.StudentAssessmentScore.AsNoTracking().Where(s => s.CollegeId == collegeId && s.IsActive && s.AssessmentId == assessmentId && studentIds.Contains(s.StudentId))
             .Select(s => new { s.StudentId, s.TotalScore, s.Status, Scores = s.StudentLOScores.Where(lo => lo.CollegeId == collegeId && lo.AssessmentLearningOutcome.CollegeId == collegeId && lo.AssessmentLearningOutcome.AssessmentId == assessmentId)
                 .OrderBy(lo => lo.CreatedDate).Select(lo => new { lo.AssessmentLearningOutcomeId, lo.Score, lo.IsRetake, lo.IsActive }).ToList() }).ToListAsync(cancellationToken);
-        var locked = permission != Roles.Role_Admin && await HasRetakes(collegeId, assessment.CourseOfferingId!, cancellationToken);
-        return Ok(new { assessment.Id, assessment.AssessmentName, Locked = locked, Outcomes = mappings, Students = students, Scores = scores });
+        return Ok(new { assessment.Id, assessment.AssessmentName, Outcomes = mappings, Students = students, Scores = scores });
     }
 
     [HttpPut("students/{studentId}")]
@@ -79,8 +78,6 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
         if (assessment is null) return NotFound();
         var permission = await GetPermission(collegeId, assessment.TutorId, assessment.Active, cancellationToken);
         if (permission is null) return NotFound();
-        if (permission != Roles.Role_Admin && await HasRetakes(collegeId, assessment.CourseOfferingId!, cancellationToken))
-            return Conflict(new { message = "This course offering has retake records and tutor editing is unavailable." });
         var ids = rows.Select(r => r.StudentId).ToArray();
         var enrolled = await db.StudentCourse.Where(s => s.CollegeId == collegeId && s.CourseOfferingId == assessment.CourseOfferingId
             && s.TrimesterId == assessment.TrimesterId && ids.Contains(s.StudentId) && s.IsActive == true
@@ -112,6 +109,7 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
                     StudentId = row.StudentId, IsActive = true, CreatedDate = DateTime.UtcNow };
                 db.StudentAssessmentScore.Add(record);
             }
+            record.IsActive = true;
             record.Status = absent == true ? "NotAttended" : null;
             record.UpdatedDate = DateTime.UtcNow;
             if (absent != null) continue;
@@ -130,45 +128,12 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
         return NoContent();
     }
 
-    [HttpPost("students/{studentId}/retakes")]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Retake(Guid collegeId, string assessmentId, string studentId, CollegeRetakeRequest request, CancellationToken cancellationToken)
-    {
-        if (request.Score < 0 || request.Score > 999.99m || decimal.Round(request.Score, 2) != request.Score)
-            return BadRequest(new { message = "Enter a valid retake score." });
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var assessment = await db.Assessment.AsNoTracking().Where(a => a.Id == assessmentId && a.CollegeId == collegeId
-            && a.TrimesterCourse != null && a.TrimesterCourse.CollegeId == collegeId && a.TrimesterCourse.Course.CollegeId == collegeId
-            && a.TrimesterCourse.Trimester.CollegeId == collegeId && a.TrimesterId == a.TrimesterCourse.TrimesterId && a.AssessmentType.CollegeId == collegeId)
-            .Select(a => new { a.CourseOfferingId, a.TrimesterId, a.TrimesterCourse!.CourseId, a.TrimesterCourse.TutorId, Active = a.TrimesterCourse.IsActive == true }).SingleOrDefaultAsync(cancellationToken);
-        if (assessment is null || await GetPermission(collegeId, assessment.TutorId, assessment.Active, cancellationToken) is null) return NotFound();
-        if (!await db.StudentCourse.AnyAsync(s => s.CollegeId == collegeId && s.CourseOfferingId == assessment.CourseOfferingId && s.TrimesterId == assessment.TrimesterId && s.StudentId == studentId && s.IsActive == true, cancellationToken)
-            || !await db.BusinessMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == studentId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student), cancellationToken))
-            return BadRequest(new { message = "Student must be an active member enrolled in this offering." });
-        var mapping = await db.AssessmentLearningOutcome.AsNoTracking().SingleOrDefaultAsync(m => m.Id == request.MappingId && m.AssessmentId == assessmentId
-            && m.CollegeId == collegeId && m.LearningOutcome != null && m.LearningOutcome.CollegeId == collegeId && m.LearningOutcome.CourseId == assessment.CourseId, cancellationToken);
-        if (mapping is null) return NotFound();
-        if (mapping.Score <= 0 || request.Score > mapping.Score)
-            return BadRequest(new { message = "Retake score cannot exceed the learning outcome maximum." });
-        var records = await db.StudentAssessmentScore.Where(s => s.CollegeId == collegeId && s.AssessmentId == assessmentId && s.StudentId == studentId)
-            .Select(s => s.Id).ToListAsync(cancellationToken);
-        if (records.Count != 1) return Conflict(new { message = "A single existing assessment score is required for a retake." });
-        var current = await db.StudentLOScore.Where(s => s.CollegeId == collegeId && s.StudentAssessmentScoreId == records[0]
-            && s.AssessmentLearningOutcomeId == request.MappingId && s.IsActive).ToListAsync(cancellationToken);
-        if (current.Count != 1) return Conflict(new { message = "A single active learning outcome score is required for a retake." });
-        if (current[0].Score * 2 >= mapping.Score) return Conflict(new { message = "A retake is available only for a score below 50%." });
-        AddRetake(collegeId, current[0], request.Score);
-        await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return NoContent();
-    }
-
     [HttpPost("~/api/colleges/{collegeId:guid}/offerings/{offeringId}/results/students/{studentId}/retakes")]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> ResultRetakes(Guid collegeId, string offeringId, string studentId, ResultRetakeRequest request, CancellationToken ct)
     {
         if (request.Scores is not { Count: > 0 } || request.Scores.Any(s => s == null || string.IsNullOrWhiteSpace(s.MappingId)
-            || s.Score < 0 || decimal.Round(s.Score, 2) != s.Score)
+            || s.Score < 0 || s.Score > 999.99m || decimal.Round(s.Score, 2) != s.Score)
             || request.Scores.Select(s => s.MappingId).Distinct().Count() != request.Scores.Count)
             return BadRequest(new { message = "Enter one valid score for each failed assessment." });
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -186,31 +151,52 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
         var ids = assessments.Select(a => a.Id).ToArray();
         var totals = await db.StudentAssessmentScore.Where(s => s.CollegeId == collegeId && s.StudentId == studentId && s.IsActive
             && ids.Contains(s.AssessmentId)).Select(s => new { s.Id, s.AssessmentId, s.TotalScore, s.Status }).ToListAsync(ct);
-        if (ids.Length == 0 || totals.Count != ids.Length || totals.Select(t => t.AssessmentId).Distinct().Count() != ids.Length
-            || totals.Sum(t => t.Status == "NotAttended" ? 0 : t.TotalScore) * 2 < assessments.Sum(a => a.Score))
-            return Conflict(new { message = "Results must be complete with at least 50% overall." });
+        if (ids.Length == 0 || ids.Length != offering.ExpectedAssessmentCount || totals.Count != ids.Length
+            || totals.Select(t => t.AssessmentId).Distinct().Count() != ids.Length)
+            return Conflict(new { message = "Complete all planned assessments for this student first." });
+
+        var attended = totals.Where(t => t.Status != "NotAttended").ToDictionary(t => t.AssessmentId);
+        var maximum = assessments.Where(a => attended.ContainsKey(a.Id)).Sum(a => a.Score);
+        if (maximum <= 0 || attended.Values.Sum(t => t.TotalScore) * 2 < maximum)
+            return Conflict(new { message = "At least 50% of the original marks on attended assessments is required." });
 
         var mappings = await db.AssessmentLearningOutcome.Where(m => m.CollegeId == collegeId && ids.Contains(m.AssessmentId)
-            && m.LOId == request.OutcomeId && m.LearningOutcome != null && m.LearningOutcome.CollegeId == collegeId
+            && m.LearningOutcome != null && m.LearningOutcome.CollegeId == collegeId
             && m.LearningOutcome.CourseId == offering.CourseId && m.Score > 0)
-            .Select(m => new { m.Id, m.AssessmentId, m.Score }).ToListAsync(ct);
-        var mappingIds = mappings.Select(m => m.Id).ToArray();
-        var recordIds = totals.Select(t => t.Id).ToArray();
+            .Select(m => new { m.Id, m.AssessmentId, m.LOId, m.Score }).ToListAsync(ct);
+        var recordIds = attended.Values.Select(t => t.Id).ToArray();
         var marks = await db.StudentLOScore.Where(s => s.CollegeId == collegeId && s.IsActive
-            && recordIds.Contains(s.StudentAssessmentScoreId) && mappingIds.Contains(s.AssessmentLearningOutcomeId)).ToListAsync(ct);
+            && recordIds.Contains(s.StudentAssessmentScoreId)).ToListAsync(ct);
         var failures = new Dictionary<string, StudentLOScore>();
-        foreach (var mapping in mappings)
+        foreach (var assessment in assessments.Where(a => attended.ContainsKey(a.Id)))
         {
-            var total = totals.Single(t => t.AssessmentId == mapping.AssessmentId);
-            var matches = marks.Where(s => s.StudentAssessmentScoreId == total.Id && s.AssessmentLearningOutcomeId == mapping.Id).ToList();
-            if (total.Status == "NotAttended" || matches.Count != 1 || matches[0].IsRetake)
-                return Conflict(new { message = "This outcome has missing marks, an absence or an existing retake." });
-            if (matches[0].Score * 2 < mapping.Score) failures.Add(mapping.Id, matches[0]);
+            var required = mappings.Where(m => m.AssessmentId == assessment.Id).ToList();
+            if (required.Count == 0 || required.Sum(m => m.Score) != assessment.Score)
+                return Conflict(new { message = "Check the learning outcome allocation before recording results." });
+            foreach (var mapping in required)
+            {
+                var matches = marks.Where(s => s.StudentAssessmentScoreId == attended[assessment.Id].Id &&
+                    s.AssessmentLearningOutcomeId == mapping.Id).ToList();
+                if (matches.Count != 1)
+                    return Conflict(new { message = "Complete all attended learning outcome scores first." });
+                var current = matches[0];
+                if (mapping.LOId == request.OutcomeId && (current.IsRetake || current.Score * 2 < mapping.Score))
+                    failures.Add(mapping.Id, current);
+            }
         }
         if (request.Scores.Count != failures.Count || request.Scores.Any(s => !failures.ContainsKey(s.MappingId)
             || !mappings.Any(m => m.Id == s.MappingId && s.Score <= m.Score)))
             return BadRequest(new { message = "Provide a score within the maximum for every failed assessment of this outcome." });
-        foreach (var entry in request.Scores) AddRetake(collegeId, failures[entry.MappingId], entry.Score);
+        foreach (var entry in request.Scores)
+        {
+            var current = failures[entry.MappingId];
+            if (!current.IsRetake) AddRetake(collegeId, current, entry.Score);
+            else if (current.Score != entry.Score)
+            {
+                current.Score = entry.Score;
+                current.UpdatedDate = DateTime.UtcNow;
+            }
+        }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return NoContent();
@@ -223,11 +209,6 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
         db.StudentLOScore.Add(new StudentLOScore { Id = Guid.NewGuid().ToString(), CollegeId = collegeId, StudentAssessmentScoreId = previous.StudentAssessmentScoreId,
             AssessmentLearningOutcomeId = previous.AssessmentLearningOutcomeId, Score = score, IsActive = true, IsRetake = true, CreatedDate = DateTime.UtcNow, RetakeDate = DateTime.UtcNow });
     }
-
-    private Task<bool> HasRetakes(Guid collegeId, string offeringId, CancellationToken cancellationToken) =>
-        db.StudentLOScore.AnyAsync(s => s.CollegeId == collegeId && s.IsRetake
-            && s.StudentAssessmentScore.CollegeId == collegeId && s.StudentAssessmentScore.Assessment.CollegeId == collegeId
-            && s.StudentAssessmentScore.Assessment.CourseOfferingId == offeringId, cancellationToken);
 
     private async Task<string?> GetPermission(Guid collegeId, string? tutorId, bool active, CancellationToken cancellationToken)
     {
@@ -242,7 +223,6 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
 
 public sealed record CollegeScoreEntry([Required] string MappingId, [property: JsonRequired] decimal Score);
 public sealed record SaveCollegeScoresRequest([Required] List<CollegeScoreEntry> Scores);
-public sealed record CollegeRetakeRequest([Required] string MappingId, [property: JsonRequired] decimal Score);
 
 public sealed record StudentScoreRow([Required] string StudentId, [Required] List<CollegeScoreEntry> Scores);
 public sealed record SaveScoreBatch([Required] List<StudentScoreRow> Rows);

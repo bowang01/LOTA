@@ -12,7 +12,7 @@ LOTA has one school-wide role, `SuperAdmin`, and three college roles, `Admin`, `
 | Create or import tutor and student accounts, or assign those roles | — | Current college | — | — |
 | Find eligible students, manage enrolments and import class lists | — | Current college | Assigned active offerings | — |
 | Create assessment types | — | Current college | — | — |
-| Manage assessments, record scores and absences, enter retakes and view class results | — | Current college | Assigned active offerings | — |
+| Manage assessments, record scores and absences, enter and correct final retake marks and view class results | — | Current college | Assigned active offerings | — |
 | View personal learning outcome results | — | — | — | Own active enrolments in the current college |
 | Change own password | Yes | Yes | Yes | Yes |
 

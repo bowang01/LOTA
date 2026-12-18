@@ -128,7 +128,7 @@ public sealed class CollegeTeachingController(ApplicationDbContext db, CollegeAc
     [HttpPost("offerings/{offeringId}/import"), ValidateAntiForgeryToken, RequestSizeLimit(6_000_000)]
     public async Task<IActionResult> Import(Guid collegeId, string offeringId, IFormFile file, CancellationToken ct)
     {
-        List<(int Row, string First, string Second)> rows;
+        List<(int Row, string First, string Second, string Count)> rows;
         try { rows = CourseSheet.Read(file, false); }
         catch (InvalidDataException e) { return BadRequest(new { message = e.Message }); }
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -140,7 +140,7 @@ public sealed class CollegeTeachingController(ApplicationDbContext db, CollegeAc
         var enrolled = (await db.StudentCourse.Where(e => e.CollegeId == collegeId && e.CourseOfferingId == offeringId)
             .Select(e => e.StudentId).ToListAsync(ct)).ToHashSet();
         var errors = new List<string>();
-        foreach (var (row, number, email) in rows)
+        foreach (var (row, number, email, _) in rows)
         {
             var matches = (number.Length > 0 ? numbers[number] : emails[email])
                 .Where(s => email.Length == 0 || string.Equals(email, s.Email, StringComparison.OrdinalIgnoreCase)).ToList();

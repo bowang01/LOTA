@@ -6,23 +6,22 @@ import type { AssessmentGroup } from './AssessmentManager'
 
 export type Sheet = {
   assessmentName: string
-  locked: boolean
   outcomes: { id: string; loId: string; name: string; maximum: number }[]
   students: { studentId: string; firstName: string; lastName: string; email: string; studentNo?: string }[]
   scores: { studentId: string; status?: string; totalScore: number; scores: { assessmentLearningOutcomeId: string; score: number; isRetake: boolean; isActive: boolean }[] }[]
 }
-type Props = { collegeId: string; assessmentId: string; group?: AssessmentGroup; onClose: () => void }
+type Props = { collegeId: string; assessmentId: string; group?: AssessmentGroup; explicitAssessment?: boolean; onTabChange?: (id: string) => void; onClose: () => void }
 type Student = Sheet['students'][number]
-type Outcome = Sheet['outcomes'][number]
 type Drafts = Record<string, Record<string, string>>
-type Dialog = { student: Student; outcome?: Outcome }
+type Dialog = { student: Student }
 const studentName = (s: Student) => s.firstName + ' ' + s.lastName
 const valid = (v: string, max: number) => v.trim() !== '' && Number(v) >= 0 && Number(v) <= max && Number(Number(v).toFixed(2)) === Number(v)
 
-export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: Props) {
+export default function ScoreSheet({ collegeId, assessmentId, group, explicitAssessment, onTabChange, onClose }: Props) {
   const [tab, setTab] = useState(() => {
     const last = group && sessionStorage.getItem('score-tab:' + collegeId + ':' + group.id)
-    return group?.assessments.find(a => a.id === last)?.id ?? assessmentId
+    return (explicitAssessment && group?.assessments.some(a => a.id === assessmentId) ? assessmentId : undefined)
+      ?? group?.assessments.find(a => a.id === last)?.id ?? assessmentId
   })
   const [sheet, setSheet] = useState<Sheet>()
   const [drafts, setDrafts] = useState<Drafts>({})
@@ -30,7 +29,6 @@ export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [dialog, setDialog] = useState<Dialog>()
-  const [mark, setMark] = useState('')
   const [version, refresh] = useState(0)
   const base = '/api/colleges/' + encodeURIComponent(collegeId) + '/assessments/' + encodeURIComponent(tab) + '/scores'
   const dirty = Object.keys(drafts).length > 0
@@ -57,15 +55,16 @@ export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: 
     setNotice('')
     setTab(id)
     sessionStorage.setItem('score-tab:' + collegeId + ':' + group.id, id)
+    onTabChange?.(id)
   }
   const saved = new Map(sheet?.scores.map(row => [row.studentId, row]))
   const absent = (id: string) => saved.get(id)?.status === 'NotAttended'
-  const locked = (id: string) => sheet?.locked || saved.get(id)?.scores.some(s => s.isRetake)
+  const locked = (id: string) => saved.get(id)?.scores.some(s => s.isRetake)
   function current(id: string, mapping: string) {
     return saved.get(id)?.scores.find(s => s.assessmentLearningOutcomeId === mapping && s.isActive)
   }
   function value(id: string, mapping: string) {
-    return drafts[id]?.[mapping] ?? String(current(id, mapping)?.score ?? '')
+    return drafts[id]?.[mapping] ?? String(saved.get(id)?.scores.find(s => s.assessmentLearningOutcomeId === mapping && !s.isRetake)?.score ?? current(id, mapping)?.score ?? '')
   }
   function change(id: string, mapping: string, score: string) {
     setNotice('')
@@ -116,13 +115,8 @@ export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: 
     if (!dialog) return
     const id = dialog.student.studentId
     const url = base + '/students/' + encodeURIComponent(id)
-    if (dialog.outcome) {
-      await write(url + '/retakes', 'POST', { mappingId: dialog.outcome.id, score: Number(mark) })
-      updated([id], 'Retake saved.')
-    } else {
-      await write(url + '/attendance', 'PUT', { notAttended: !absent(id) })
-      updated([id], 'Attendance updated.')
-    }
+    await write(url + '/attendance', 'PUT', { notAttended: !absent(id) })
+    updated([id], 'Attendance updated.')
   }
   const attendanceAction = dialog && absent(dialog.student.studentId) ? 'Mark as Attended' : 'Mark as Not Attended'
   return <Stack gap="lg">
@@ -149,13 +143,12 @@ export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: 
     {error && <Alert color="red">{error}</Alert>}
     {notice && <Alert color="green">{notice}</Alert>}
     {!sheet && !error && <Loader />}
-    {dirty && <Text c="dimmed" size="sm">Unsaved scores. Save changes before entering a retake.</Text>}
+    {dirty && <Text c="dimmed" size="sm">Unsaved scores. Save changes before leaving this page.</Text>}
     {sheet && <Paper shadow="sm" radius="md" style={{ overflow: 'hidden' }}>
       <Group p="md" justify="space-between">
         <Title order={3} fz={20}><span style={{ color: '#0d6efd' }}><Icon name="users" /></span> Students - {sheet.assessmentName}</Title>
         <Text c="dimmed" size="sm">Total Students: {sheet.students.length} | Learning Outcomes: {sheet.outcomes.length}</Text>
       </Group>
-      {sheet.locked && <Alert color="orange">This offering has retakes. Original scores and attendance are locked for tutors.</Alert>}
       {!sheet.students.length ? <Alert>No active students found. Check enrolments and Student roles for this college.</Alert>
         : !sheet.outcomes.length ? <Alert>This assessment has no learning outcomes.</Alert> :
         <div style={{ overflowX: 'auto' }}>
@@ -163,7 +156,7 @@ export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: 
             <Table.Thead bg="#f8f9fa"><Table.Tr>
               <Table.Th ta="left" miw={200}>Student</Table.Th>
               {sheet.outcomes.map(o => <Table.Th ta="center" miw={130} key={o.id}>{o.name}<Text size="xs" c="dimmed">LO</Text><Text c="#0d6efd" fw={700} size="sm">{o.maximum}</Text></Table.Th>)}
-              <Table.Th ta="center" miw={90}>Total</Table.Th>
+              <Table.Th ta="center" miw={90}>Original total</Table.Th>
               <Table.Th ta="center" miw={110}>Actions</Table.Th>
             </Table.Tr></Table.Thead>
             <Table.Tbody>{sheet.students.map(student => {
@@ -177,6 +170,7 @@ export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: 
                   {absent(id) && <Badge color="orange" tt="none">Not Attended</Badge>}
                 </Table.Td>
                 {sheet.outcomes.map(o => {
+                  if (absent(id)) return <Table.Td key={o.id}>N/A</Table.Td>
                   const v = value(id, o.id)
                   const score = current(id, o.id)
                   const history = saved.get(id)?.scores.filter(s => s.assessmentLearningOutcomeId === o.id) ?? []
@@ -188,11 +182,9 @@ export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: 
                     {score?.isRetake && <details><summary style={{ cursor: 'pointer', color: '#995600' }}>Retake</summary>
                       {history.map((h, i) => <Text key={i} size="xs">{h.isRetake ? 'Retake' : 'Original'}: {h.score}{h.isActive ? ' (current)' : ''}</Text>)}
                     </details>}
-                    {score && score.score * 2 < o.maximum && !absent(id) &&
-                      <Button size="compact-xs" variant="subtle" disabled={busy || dirty} onClick={() => { setMark(''); setDialog({ student, outcome: o }) }}>Enter retake</Button>}
                   </Table.Td>
                 })}
-                <Table.Td><Text fw={700}>{absent(id) ? '—' : total.toFixed(2)}</Text></Table.Td>
+                <Table.Td><Text fw={700}>{absent(id) ? 'N/A' : locked(id) ? saved.get(id)?.totalScore.toFixed(2) : sheet.outcomes.some(o => !value(id, o.id)) ? 'Pending' : total.toFixed(2)}</Text></Table.Td>
                 <Table.Td><Group justify="center" gap="xs" wrap="nowrap">
                   <ActionIcon variant="outline" aria-label={'Save scores for ' + studentName(student)} title="Save scores" disabled={readOnly} onClick={() => save(student)}><Icon name="save" /></ActionIcon>
                   <ActionIcon variant={absent(id) ? 'filled' : 'outline'} color="orange" disabled={busy || locked(id)}
@@ -204,13 +196,9 @@ export default function ScoreSheet({ collegeId, assessmentId, group, onClose }: 
           </Table>
         </div>}
     </Paper>}
-    {dialog && <CourseDialog title={dialog.outcome ? 'Enter retake' : attendanceAction} action={dialog.outcome ? 'Save retake' : attendanceAction}
-      disabled={!!dialog.outcome && !valid(mark, dialog.outcome.maximum)} close={() => setDialog(undefined)} submit={confirm}>
+    {dialog && <CourseDialog title={attendanceAction} action={attendanceAction} close={() => setDialog(undefined)} submit={confirm}>
       <Text fw={600}>{studentName(dialog.student)} — {sheet?.assessmentName}</Text>
-      {dialog.outcome ? <>
-        <Text>{dialog.outcome.name} · Maximum {dialog.outcome.maximum}. The original assessment total will be retained.</Text>
-        <TextInput label="Retake score" required type="number" min={0} max={dialog.outcome.maximum} step="0.01" value={mark} onChange={e => setMark(e.currentTarget.value)} />
-      </> : <Text>Saved scores will be retained. Any unsaved changes for this student will be discarded.</Text>}
+      <Text>Saved scores will be retained. Any unsaved changes for this student will be discarded.</Text>
     </CourseDialog>}
   </Stack>
 }

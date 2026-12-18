@@ -26,7 +26,12 @@ export default function LOScores({ collegeId, tutor }: { collegeId: string; tuto
     history.replaceState(null, '', location.pathname + query)
   }
   if (editing && group && group.assessments.length) {
-    return <ScoreSheet collegeId={collegeId} assessmentId={group.assessments[0].id} group={group} onClose={() => manage(false)} />
+    const requested = new URLSearchParams(location.search).get('assessmentId')
+    const assessment = group.assessments.find(a => a.id === requested)
+    return <ScoreSheet collegeId={collegeId} assessmentId={assessment?.id ?? group.assessments[0].id} explicitAssessment={!!assessment}
+      group={group} onTabChange={assessmentId => {
+        history.replaceState(null, '', location.pathname + '?' + new URLSearchParams({ offeringId: group.id, assessmentId }))
+      }} onClose={() => manage(false)} />
   }
   return <Stack gap="lg">
     <div><Title order={2} fz={32}><span style={{ color: '#0d6efd' }}><Icon name="star" /></span> LO Scores</Title>

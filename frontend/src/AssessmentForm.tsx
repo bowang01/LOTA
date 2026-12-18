@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Checkbox, Group, Loader, Paper, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Checkbox, Group, Loader, Paper, Select, SimpleGrid, Stack, Text, TextInput, Title } from '@mantine/core'
 import { CourseDialog } from './CourseControls'
 import { useRecords, write } from './courseApi'
 import type { Assessment, AssessmentGroup } from './AssessmentManager'
@@ -40,7 +40,6 @@ export default function AssessmentForm(props: Props) {
 
 function Editor({ base, tutor, groups, group, item, readOnly, detail, close, saved }: Props & { detail?: Detail }) {
   const [id, setId] = useState<string | null>(group?.id ?? null)
-  const [allTerms, setAllTerms] = useState(!groups.some(g => g.current && g.active))
   const [name, setName] = useState(detail?.name ?? '')
   const [weight, setWeight] = useState(String(detail?.weight ?? ''))
   const [score, setScore] = useState(String(detail?.score ?? ''))
@@ -51,6 +50,7 @@ function Editor({ base, tutor, groups, group, item, readOnly, detail, close, sav
   const [scores, setScores] = useState<Record<string, string>>(() => Object.fromEntries(
     (detail?.outcomes ?? []).map(o => [o.learningOutcomeId, String(o.score)])))
   const chosen = groups.find(g => g.id === id)
+  const lockedScores = !!item?.hasScores
   const types = useRecords<AssessmentType>(readOnly ? '' : base + '/assessment-types')
   const options = [...types.data, ...createdTypes]
   const path = chosen ? base + '/offerings/' + encodeURIComponent(chosen.id) + '/assessments' : ''
@@ -108,12 +108,8 @@ function Editor({ base, tutor, groups, group, item, readOnly, detail, close, sav
           <Text size="sm" c="dimmed">Course Information</Text><Text fw={600}>{label(group)}</Text>
         </Paper> : <>
           <Select label={tutor ? 'Course Offering' : 'Course'} required searchable clearable placeholder="Select a Course Offering"
-            data={groups.filter(g => g.active && (g.current || allTerms)).map(g => ({ value: g.id, label: label(g) }))}
+            data={groups.filter(g => g.active && (item || g.assessments.length < g.expectedAssessmentCount)).map(g => ({ value: g.id, label: label(g) }))}
             value={id} onChange={select} nothingFoundMessage="No matching course offerings" />
-          <Switch label="Include other trimesters" checked={allTerms} onChange={event => {
-            setAllTerms(event.currentTarget.checked)
-            if (!event.currentTarget.checked && !chosen?.current) select(null)
-          }} />
         </>}
         {readOnly && item ? <>
           <Title order={4}>Assessment Information</Title>
@@ -121,9 +117,10 @@ function Editor({ base, tutor, groups, group, item, readOnly, detail, close, sav
             <Text>{name}</Text><Text>{item.assessmentTypeName}</Text>
             <Text>Weight {weight}%</Text><Text>Score {score}</Text>
           </SimpleGrid>
-          {item.hasScores && <Alert color="blue">Student scores have been recorded. This assessment cannot be edited or deleted.</Alert>}
+          {item.hasScores && <Alert color="blue">Student scores have been recorded. The total score and learning outcomes are locked, and this assessment cannot be deleted.</Alert>}
         </> : <>
           {types.error && <Alert color="red">{types.error}</Alert>}
+          {lockedScores && <Alert color="blue">Student scores have been recorded. You can change the name, type and weight; the total score and learning outcomes are locked.</Alert>}
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <TextInput label="Assessment Name" required maxLength={50} value={name} onChange={e => setName(e.currentTarget.value)} />
             <div>
@@ -134,7 +131,7 @@ function Editor({ base, tutor, groups, group, item, readOnly, detail, close, sav
             <TextInput label="Weight (%)" type="number" required min="0.01" max="100" step="0.01" placeholder="e.g., 25.50" value={weight}
               onWheel={e => e.currentTarget.blur()} onChange={e => setWeight(e.currentTarget.value)}
               error={chosen && units(Number(weight)) > remaining ? 'Only ' + remaining / 100 + '% available.' : undefined} />
-            <TextInput label="Score" required type="number" min="0.01" max="999.99" step="0.01" placeholder="e.g., 100.00" value={score}
+            <TextInput label="Score" required readOnly={lockedScores} type="number" min="0.01" max="999.99" step="0.01" placeholder="e.g., 100.00" value={score}
               onWheel={e => e.currentTarget.blur()} onChange={e => setScore(e.currentTarget.value)} />
           </SimpleGrid>
         </>}
@@ -149,9 +146,9 @@ function Editor({ base, tutor, groups, group, item, readOnly, detail, close, sav
             {outcomes.data.filter(lo => !readOnly || lo.id in scores).map(lo => <Paper key={lo.id} withBorder p="sm">
               <Group wrap="nowrap" align="center">
                 {readOnly ? <Text flex={1}>{lo.loName} — {lo.description}</Text>
-                  : <Checkbox flex={1} label={lo.loName} description={lo.description} checked={lo.id in scores} onChange={() => toggle(lo.id)} />}
+                  : <Checkbox flex={1} disabled={lockedScores} label={lo.loName} description={lo.description} checked={lo.id in scores} onChange={() => toggle(lo.id)} />}
                 {lo.id in scores && (readOnly ? <Text fw={600}>{scores[lo.id]}</Text>
-                  : <TextInput required w={104} aria-label={lo.loName + ' score'} placeholder="Score" type="number" min="0" max={maxLO} step="0.01"
+                  : <TextInput required readOnly={lockedScores} w={104} aria-label={lo.loName + ' score'} placeholder="Score" type="number" min="0" max={lockedScores ? 150 : maxLO} step="0.01"
                     onWheel={e => e.currentTarget.blur()} value={scores[lo.id]} onChange={e => setScores({ ...scores, [lo.id]: e.currentTarget.value })} />)}
               </Group>
             </Paper>)}

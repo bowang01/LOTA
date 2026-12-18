@@ -10,4 +10,6 @@ See the [role matrix and assignment guide](roles.md) and [college tenancy decisi
 
 ## Legacy endpoints
 
+See the [multi-tenant review](multi-tenant-review.md) for the implementation scope, verification results and recommended follow-up work.
+
 Migrated page URLs redirect to the React client. Remaining MVC business pages and the global Admin API still depend on legacy roles and are not tenant-isolated. LegacyCollegeGuard blocks school administrators from college APIs and legacy business routes. It restricts remaining legacy business endpoints to a matching membership in the sole college, blocks writes and denies access while a password change is required. Multiple colleges disable these legacy business endpoints. See [API conventions](api-conventions.md) for current routes and limits.

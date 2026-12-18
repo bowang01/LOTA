@@ -73,7 +73,7 @@ export function CourseUpload({ path, template, qualifications, close, saved }: U
     </> : <>
       {qualifications && <Select label="Select Qualification" searchable required data={qualificationOptions(qualifications)} value={id} onChange={setId} />}
       <FileInput label="Select Excel File" required accept=".xlsx,.xls" description="Up to 1,000 rows · 5 MB maximum" value={file} onChange={setFile} />
-      <Alert color="blue">{qualifications ? 'Use CourseName and CourseCode as column headers.'
+      <Alert color="blue">{qualifications ? 'Use CourseName, CourseCode and NumberOfAssessments as column headers.'
         : 'Use StudentId and Email as column headers. Provide at least one per row. Both must match the same existing college student when supplied.'}</Alert>
       <Button component="a" href={template} download variant="outline" color="blue" leftSection={<Icon name="download" />}>Download Template</Button>
     </>}

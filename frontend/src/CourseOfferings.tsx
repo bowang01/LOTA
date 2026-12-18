@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Accordion, ActionIcon, Alert, Badge, Button, Checkbox, Grid, Group, Loader, Modal, Paper, Select, Stack, Text, Title, UnstyledButton } from '@mantine/core'
+import { Accordion, ActionIcon, Alert, Badge, Button, Checkbox, Grid, Group, Loader, Modal, Paper, Select, Stack, Text, TextInput, Title, UnstyledButton } from '@mantine/core'
 import { courseName, matches, personName, termName, useRecords, write, type Course, type Offering, type Person, type Term } from './courseApi'
 import { CourseDialog, Icon, Pages, Search } from './CourseControls'
 import { CourseInfo } from './CourseInfo'
@@ -129,19 +129,22 @@ export default function CourseOfferings({ collegeId, courses, course, batch, bac
 }
 
 type Options = { value: string; label: string }[]
-type Assignment = { courseId: string; trimesterId: string; tutorId: string | null }
+type Assignment = { expectedAssessmentCount?: number; courseId: string; trimesterId: string; tutorId: string | null }
 
 function EditOffering({ offering, courses, tutors, terms, close, save }: {
   offering: Offering; courses: Course[]; tutors: Options; terms: Term[]; close: () => void; save: (item: Assignment) => Promise<void>
 }) {
   const [courseId, setCourse] = useState(offering.courseId)
+  const [count, setCount] = useState(String(offering.expectedAssessmentCount))
   const [tutorId, setTutor] = useState(offering.tutorId)
   const [trimesterId, setTrimester] = useState(offering.trimesterId)
-  return <CourseDialog title="Edit Course Offering" action="Update" close={close} submit={() => save({ courseId, tutorId, trimesterId })}>
+  return <CourseDialog title="Edit Course Offering" action="Update" close={close} submit={() => save({ courseId, tutorId, trimesterId, expectedAssessmentCount: courseId === offering.courseId ? Number(count) : undefined })}>
     <Select label="Current Trimester" required allowDeselect={false} data={terms.map(t => ({ value: t.id, label: termName(t) }))}
       value={trimesterId} onChange={v => v && setTrimester(v)} />
     <Select label="Course" required searchable allowDeselect={false} data={courses.map(c => ({ value: c.id, label: courseName(c) }))}
       value={courseId} onChange={v => v && setCourse(v)} />
+    {courseId === offering.courseId && <TextInput label="Number of Assessments" type="number" required min={1} step={1}
+      value={count} onChange={e => setCount(e.currentTarget.value)} />}
     <Select label="Tutor" clearable searchable data={tutors} placeholder="Select Tutor (Optional)" value={tutorId} onChange={setTutor} />
   </CourseDialog>
 }

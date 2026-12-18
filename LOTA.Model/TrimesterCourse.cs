@@ -10,6 +10,8 @@ namespace LOTA.Model
 {
     public partial class TrimesterCourse
     {
+        public int ExpectedAssessmentCount { get; set; } = 1;
+
         [Key]
         public string Id { get; set; }
 

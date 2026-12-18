@@ -32,7 +32,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
         var course = new Course
         {
             Id = Guid.NewGuid().ToString(), CollegeId = collegeId,
-            CourseName = request.Name.Trim(), CourseCode = request.Code.Trim(),
+            ExpectedAssessmentCount = request.ExpectedAssessmentCount, CourseName = request.Name.Trim(), CourseCode = request.Code.Trim(),
             Description = request.Description?.Trim() ?? string.Empty, QualificationId = request.QualificationId,
             IsActive = true, CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
         };
@@ -60,6 +60,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
             var error = await CourseCatalog.SetOutcomes(db, collegeId, course.Id, request.Outcomes, cancellationToken);
             if (error != null) return Conflict(new { message = error });
         }
+        course.ExpectedAssessmentCount = request.ExpectedAssessmentCount;
         course.CourseName = request.Name.Trim();
         course.CourseCode = request.Code.Trim();
         course.Description = request.Description?.Trim() ?? string.Empty;
@@ -72,6 +73,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
 
     private async Task<IActionResult?> ValidateCourse(Guid collegeId, CollegeCourseRequest request, string? exceptId, CancellationToken cancellationToken)
     {
+        if (request.ExpectedAssessmentCount < 1) return BadRequest(new { message = "Enter a positive number of assessments." });
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Code))
             return BadRequest(new { message = "Course name and code are required." });
         if (!await db.Qualification.AnyAsync(q => q.Id == request.QualificationId && q.CollegeId == collegeId && q.IsActive, cancellationToken))
@@ -254,7 +256,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
     [HttpGet("offerings")]
     public async Task<IActionResult> Offerings(Guid collegeId, CancellationToken cancellationToken) => Ok(await db.TrimesterCourse.AsNoTracking()
         .Where(o => o.CollegeId == collegeId && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId)
-        .Select(o => new { o.Id, o.CourseId, o.TrimesterId, o.IsActive, o.Course.CourseCode, o.Course.CourseName,
+        .Select(o => new { o.Id, o.ExpectedAssessmentCount, o.CourseId, o.TrimesterId, o.IsActive, o.Course.CourseCode, o.Course.CourseName,
             o.Trimester.AcademicYear, o.Trimester.TrimesterNumber,
             TutorId = o.TutorId != null && db.BusinessMemberships.Any(m => m.CollegeId == collegeId && m.UserId == o.TutorId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor)) ? o.TutorId : null,
             TutorName = o.TutorId != null && db.BusinessMemberships.Any(m => m.CollegeId == collegeId && m.UserId == o.TutorId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor))
@@ -268,7 +270,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var validation = await ValidateOffering(collegeId, request, null, cancellationToken);
         if (validation is not null) return validation;
-        var offering = new TrimesterCourse { Id = Guid.NewGuid().ToString(), CollegeId = collegeId, CourseId = request.CourseId,
+        var offering = new TrimesterCourse { ExpectedAssessmentCount = await PlannedCount(collegeId, request.CourseId, cancellationToken), Id = Guid.NewGuid().ToString(), CollegeId = collegeId, CourseId = request.CourseId,
             TrimesterId = request.TrimesterId, TutorId = string.IsNullOrWhiteSpace(request.TutorId) ? null : request.TutorId, IsActive = true,
             RegistrationDate = DateTime.UtcNow, CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow };
         db.TrimesterCourse.Add(offering);
@@ -290,6 +292,18 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
             && (await db.Assessment.AnyAsync(a => a.CourseOfferingId == offeringId, cancellationToken)
                 || await db.StudentCourse.AnyAsync(s => s.CourseOfferingId == offeringId, cancellationToken)))
             return Conflict(new { message = "Course and trimester cannot be changed after assessments or enrolments exist." });
+        if (offering.CourseId != request.CourseId)
+            offering.ExpectedAssessmentCount = await PlannedCount(collegeId, request.CourseId, cancellationToken);
+        else if (request.ExpectedAssessmentCount is int count && count != offering.ExpectedAssessmentCount)
+        {
+            var assessments = db.Assessment.Where(a => a.CollegeId == collegeId && a.CourseOfferingId == offeringId);
+            if (count < 1 || count < await assessments.CountAsync(cancellationToken))
+                return BadRequest(new { message = "The count must be positive and cover existing assessments." });
+            if (await db.StudentLOScore.AnyAsync(s => s.CollegeId == collegeId && s.IsRetake &&
+                s.StudentAssessmentScore.CollegeId == collegeId && assessments.Any(a => a.Id == s.StudentAssessmentScore.AssessmentId), cancellationToken))
+                return Conflict(new { message = "Cannot change the assessment count after retake results are recorded." });
+            offering.ExpectedAssessmentCount = count;
+        }
         offering.CourseId = request.CourseId;
         offering.TrimesterId = request.TrimesterId;
         offering.TutorId = string.IsNullOrWhiteSpace(request.TutorId) ? null : request.TutorId;
@@ -298,6 +312,9 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
         await transaction.CommitAsync(cancellationToken);
         return NoContent();
     }
+
+    private Task<int> PlannedCount(Guid collegeId, string courseId, CancellationToken ct) =>
+        db.Course.Where(c => c.CollegeId == collegeId && c.Id == courseId).Select(c => c.ExpectedAssessmentCount).SingleAsync(ct);
 
     private async Task<IActionResult?> ValidateOffering(Guid collegeId, CollegeOfferingRequest request, string? exceptId, CancellationToken cancellationToken)
     {
@@ -481,7 +498,8 @@ public sealed record CollegeCourseRequest(
     [Required, MaxLength(50)] string Code,
     [MaxLength(255)] string? Description,
     [Required] string QualificationId,
-    List<CourseOutcomeInput>? Outcomes = null);
+    List<CourseOutcomeInput>? Outcomes = null,
+    [Range(1, int.MaxValue)] int ExpectedAssessmentCount = 0);
 public sealed record AddCollegeMemberRequest([Required, EmailAddress, MaxLength(256)] string Email, [Required] string Role,
     [MaxLength(255)] string? StudentNo = null);
 public sealed record CreateCollegeMemberRequest(
@@ -495,5 +513,5 @@ public sealed record CreateQualificationTypeRequest([Required, MaxLength(50)] st
 public sealed record CollegeQualificationRequest([Required, MaxLength(50)] string Name, [Required] string TypeId, int Level);
 public sealed record CollegeTrimesterRequest([Range(1900, 9999)] int AcademicYear, [Range(1, 3)] int TrimesterNumber);
 public sealed record DeleteTrimestersRequest([Required] string[] Ids);
-public sealed record CollegeOfferingRequest([Required] string CourseId, [Required] string TrimesterId, string? TutorId);
+public sealed record CollegeOfferingRequest([Required] string CourseId, [Required] string TrimesterId, string? TutorId, [Range(1, int.MaxValue)] int? ExpectedAssessmentCount = null);
 public sealed record EnrolStudentRequest([Required] string StudentId);

@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react'
 
 export type Outcome = { id?: string; loName: string; description: string }
 export type Course = {
-  id: string; courseName: string; courseCode: string; description: string; isActive: boolean
+  id: string; expectedAssessmentCount: number; courseName: string; courseCode: string; description: string; isActive: boolean
   qualificationId: string | null; qualificationName: string | null; level: number; outcomes: Outcome[]
 }
 export type Qualification = { id: string; qualificationName: string; qualificationType: string; level: number; isActive: boolean }
 export type Term = { id: string; academicYear: number; trimesterNumber: number }
 export type Offering = Term & {
-  courseId: string; courseCode: string; courseName: string; trimesterId: string; tutorId: string | null; tutorName: string | null
+  expectedAssessmentCount: number; courseId: string; courseCode: string; courseName: string; trimesterId: string; tutorId: string | null; tutorName: string | null
 }
 export type Person = { id: string; firstName: string; lastName: string; email: string; studentNo?: string }
 export type Report = { created: number; errors: string[] }

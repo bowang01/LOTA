@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Alert, Badge, Group, Loader, Paper, Select, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
 import { Icon } from './CourseControls'
-import { passed, percentage, sumMarks } from './resultMath'
+import { passed, percentage, courseResult } from './resultMath'
 
 type Outcome = { loId: string; learningOutcome: string; score: number; maximum: number; isRetake: boolean }
 type Assessment = {
   id: string; assessmentName: string; assessmentTypeName: string; weight: number; maximum: number
   result: { totalScore: number; status?: string } | null; outcomes: Outcome[]
 }
-type Offering = { offeringId: string; courseCode: string; courseName: string; academicYear: number; trimesterNumber: number; assessments: Assessment[] }
+type Offering = { expectedAssessmentCount: number; offeringId: string; courseCode: string; courseName: string; academicYear: number; trimesterNumber: number; assessments: Assessment[] }
 type Results = { student: { firstName: string; lastName: string; email: string; studentNo: string }; offerings: Offering[] }
 const term = (o: Offering) => 'Trimester ' + o.trimesterNumber + ' ' + o.academicYear
 const absent = (a: Assessment) => a.result?.status === 'NotAttended'
@@ -66,7 +66,7 @@ export default function StudentWorkspace({ collegeId }: { collegeId: string }) {
           {course.assessments.map(a => <Paper key={a.id} withBorder style={{ overflow: 'hidden' }}>
             <Group p="sm" bg="#198754" c="white" justify="space-between">
               <Text fw={700}>{a.assessmentName}</Text>
-              <Text>{absent(a) ? 'Not Attended' : a.result ? a.result.totalScore + '/' + a.maximum : 'Pending'}</Text>
+              <Text>{absent(a) ? 'N/A (Not Attended)' : a.result && a.outcomes.length ? 'Original: ' + a.result.totalScore + '/' + a.maximum : 'Pending'}</Text>
             </Group>
             <Text size="sm" p="sm" c="dimmed">{a.assessmentTypeName} · Weight {a.weight}%</Text>
             {!absent(a) && (!a.outcomes.length ? <Text p="sm">No scores available.</Text> :
@@ -85,16 +85,18 @@ export default function StudentWorkspace({ collegeId }: { collegeId: string }) {
                 })}</Table.Tbody>
               </Table></div>)}
           </Paper>)}
-          <Summary assessments={course.assessments} />
+          <Summary expected={course.expectedAssessmentCount} assessments={course.assessments} />
         </SimpleGrid>}
     </Paper>}
   </Stack>
 }
 
-function Summary({ assessments }: { assessments: Assessment[] }) {
-  const total = sumMarks(assessments.map(a => absent(a) ? 0 : a.result?.totalScore ?? 0))
-  const maximum = sumMarks(assessments.map(a => a.maximum))
-  if (!maximum || assessments.some(a => !a.result || (!absent(a) && !a.outcomes.length))) return <Alert>Overall score pending.</Alert>
+function Summary({ assessments, expected }: { assessments: Assessment[]; expected: number }) {
+  const { total, maximum, complete, successful, status } = courseResult(expected, assessments.map(a => ({
+    absent: absent(a), original: a.result?.totalScore, maximum: a.maximum, outcomes: a.outcomes
+  })))
+  if (!complete) return <Alert>Overall score pending.</Alert>
+  if (!maximum) return <Alert>Overall score N/A. No assessments attended.</Alert>
   if (!passed(total, maximum)) return <Alert color="red" title="Course Requires Attention">
     Your combined original marks are below 50% ({total}/{maximum}). Please contact your tutor for guidance.
   </Alert>
@@ -110,13 +112,15 @@ function Summary({ assessments }: { assessments: Assessment[] }) {
     }
   }
   return <>
-    {assessments.some(absent) && <Alert color="orange">Contact your tutor about assessments marked Not Attended.</Alert>}
-    {!!failed.size && <Alert color="red" title="Learning Outcomes Requiring Retake">
+    <Alert color={successful ? 'green' : 'orange'} title={status}>
+      Original marks: {total}/{maximum} ({percentage(total, maximum)}). Absent assessments are excluded.
+    </Alert>
+    {!!failed.size && <Alert color="red" title="Learning Outcomes Below 50%">
       <Stack gap="sm">{Array.from(failed.entries()).map(([id, item]) => <div key={id}>
         <strong>{item.name}</strong> {item.retake && <Badge color="orange">Retake</Badge>}
         <Text size="sm">Failed in: {item.assessments.join(', ')}</Text>
       </div>)}
-      <Text size="sm">Your lecturer will contact you at the end of the trimester about retakes.</Text></Stack>
+      <Text size="sm">Contact your tutor about these results.</Text></Stack>
     </Alert>}
   </>
 }

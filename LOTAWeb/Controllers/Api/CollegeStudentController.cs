@@ -32,7 +32,7 @@ public sealed class CollegeStudentController(ApplicationDbContext db) : Controll
                 && s.TrimesterCourse.Trimester.CollegeId == collegeId && s.TrimesterId == s.TrimesterCourse.TrimesterId)
             .OrderByDescending(s => s.TrimesterCourse.Trimester.AcademicYear).ThenByDescending(s => s.TrimesterCourse.Trimester.TrimesterNumber)
             .ThenBy(s => s.TrimesterCourse.Course.CourseName)
-            .Select(s => new { OfferingId = s.CourseOfferingId, s.TrimesterCourse.Course.CourseCode, s.TrimesterCourse.Course.CourseName,
+            .Select(s => new { OfferingId = s.CourseOfferingId, s.TrimesterCourse.ExpectedAssessmentCount, s.TrimesterCourse.Course.CourseCode, s.TrimesterCourse.Course.CourseName,
                 s.TrimesterCourse.Trimester.AcademicYear, s.TrimesterCourse.Trimester.TrimesterNumber })
             .ToListAsync(cancellationToken);
         var offeringIds = offerings.Select(o => o.OfferingId).Distinct().ToArray();
@@ -48,7 +48,7 @@ public sealed class CollegeStudentController(ApplicationDbContext db) : Controll
             .Where(s => s.CollegeId == collegeId && s.StudentId == userId && s.IsActive && assessmentIds.Contains(s.AssessmentId))
             .Select(s => new { s.AssessmentId, s.TotalScore, s.Status }).ToListAsync(cancellationToken);
         var results = await db.StudentLOScore.AsNoTracking()
-            .Where(s => s.CollegeId == collegeId && s.IsActive && s.StudentAssessmentScore.IsActive && s.StudentAssessmentScore.CollegeId == collegeId && s.StudentAssessmentScore.StudentId == userId
+            .Where(s => s.CollegeId == collegeId && s.IsActive && s.StudentAssessmentScore.IsActive && s.StudentAssessmentScore.CollegeId == collegeId && s.StudentAssessmentScore.Status != "NotAttended" && s.StudentAssessmentScore.StudentId == userId
                 && assessmentIds.Contains(s.StudentAssessmentScore.AssessmentId)
                 && s.AssessmentLearningOutcome.CollegeId == collegeId && s.AssessmentLearningOutcome.AssessmentId == s.StudentAssessmentScore.AssessmentId
                 && s.AssessmentLearningOutcome.LearningOutcome != null && s.AssessmentLearningOutcome.LearningOutcome.CollegeId == collegeId
@@ -57,7 +57,7 @@ public sealed class CollegeStudentController(ApplicationDbContext db) : Controll
             .Select(s => new { AssessmentId = s.StudentAssessmentScore.AssessmentId, s.AssessmentLearningOutcome.LOId, LearningOutcome = s.AssessmentLearningOutcome.LearningOutcome!.LOName,
                 s.Score, Maximum = s.AssessmentLearningOutcome.Score, s.IsRetake, s.RetakeDate })
             .ToListAsync(cancellationToken);
-        return Ok(new { Student = student, Offerings = offerings.Select(o => new { o.OfferingId, o.CourseCode, o.CourseName, o.AcademicYear, o.TrimesterNumber,
+        return Ok(new { Student = student, Offerings = offerings.Select(o => new { o.OfferingId, o.ExpectedAssessmentCount, o.CourseCode, o.CourseName, o.AcademicYear, o.TrimesterNumber,
             Assessments = assessments.Where(a => a.CourseOfferingId == o.OfferingId).Select(a => new { a.Id, a.AssessmentName, a.AssessmentTypeName,
                 a.Weight, a.Maximum, Result = totals.SingleOrDefault(t => t.AssessmentId == a.Id),
                 Outcomes = results.Where(r => r.AssessmentId == a.Id) }) }) });

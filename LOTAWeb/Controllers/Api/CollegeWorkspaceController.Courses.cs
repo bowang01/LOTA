@@ -18,7 +18,7 @@ internal static class CourseCatalog
 {
     internal static async Task<object> List(IQueryable<Course> source, Guid collegeId, CancellationToken ct)
         => await source.AsNoTracking().Where(c => c.CollegeId == collegeId).OrderBy(c => c.CourseCode)
-            .Select(c => new { c.Id, c.CourseCode, c.CourseName, c.Description, c.IsActive,
+            .Select(c => new { c.Id, c.ExpectedAssessmentCount, c.CourseCode, c.CourseName, c.Description, c.IsActive,
                 QualificationId = c.Qualification != null && c.Qualification.CollegeId == collegeId ? c.QualificationId : null,
                 QualificationName = c.Qualification != null && c.Qualification.CollegeId == collegeId ? c.Qualification.QualificationName : null,
                 Level = c.Qualification != null && c.Qualification.CollegeId == collegeId ? c.Qualification.Level : 0,
@@ -63,7 +63,8 @@ internal static class CourseSheet
         sheet.Cell(1, 1).Value = courses ? "CourseName" : "StudentId";
         sheet.Cell(1, 2).Value = courses ? "CourseCode" : "Email";
         sheet.Columns(1, 2).Style.NumberFormat.Format = "@";
-        sheet.Columns(1, 2).Width = 35;
+        if (courses) sheet.Cell(1, 3).Value = "NumberOfAssessments";
+        sheet.Columns(1, courses ? 3 : 2).Width = 35;
         sheet.Row(1).Style.Font.Bold = true;
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
@@ -71,11 +72,11 @@ internal static class CourseSheet
             { FileDownloadName = courses ? "CourseImportTemplate.xlsx" : "CourseStudents.xlsx" };
     }
 
-    internal static List<(int Row, string First, string Second)> Read(IFormFile file, bool courses)
+    internal static List<(int Row, string First, string Second, string Count)> Read(IFormFile file, bool courses)
     {
         if (file.Length is 0 or > 5_000_000 || Path.GetExtension(file.FileName).ToLowerInvariant() is not (".xls" or ".xlsx"))
             throw new InvalidDataException("Select an Excel file up to 5 MB.");
-        var rows = new List<(int, string, string)>();
+        var rows = new List<(int, string, string, string)>();
         try
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -87,13 +88,15 @@ internal static class CourseSheet
             var first = headers.FindIndex(h => h.Equals(courses ? "CourseName" : "StudentId", StringComparison.OrdinalIgnoreCase));
             var second = headers.FindIndex(h => h.Equals(courses ? "CourseCode" : "Email", StringComparison.OrdinalIgnoreCase));
             if (first < 0 || second < 0) throw new InvalidDataException(courses ? "Expected CourseName and CourseCode." : "Expected StudentId and Email.");
+            var count = headers.FindIndex(h => h.Equals("NumberOfAssessments", StringComparison.OrdinalIgnoreCase));
+            if (courses && count < 0) throw new InvalidDataException("Expected NumberOfAssessments. Download the current course template.");
             while (reader.Read())
             {
                 var a = Cell(first);
                 var b = Cell(second);
                 if (a.Length + b.Length == 0) continue;
                 if (rows.Count >= 1000) throw new InvalidDataException("Upload at most 1,000 rows.");
-                rows.Add((reader.Depth + 1, a, b));
+                rows.Add((reader.Depth + 1, a, b, courses ? Cell(count) : ""));
             }
         }
         catch (Exception e) when (e is not InvalidDataException and not OperationCanceledException)
@@ -114,7 +117,7 @@ public sealed partial class CollegeWorkspaceController
     [ValidateAntiForgeryToken, RequestSizeLimit(6_000_000)]
     public async Task<IActionResult> ImportCourses(Guid collegeId, [FromForm] string qualificationId, IFormFile file, CancellationToken ct)
     {
-        List<(int Row, string First, string Second)> rows;
+        List<(int Row, string First, string Second, string Count)> rows;
         try { rows = CourseSheet.Read(file, true); }
         catch (InvalidDataException e) { return BadRequest(new { message = e.Message }); }
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -122,12 +125,13 @@ public sealed partial class CollegeWorkspaceController
         var codes = (await db.Course.Where(c => c.CollegeId == collegeId).Select(c => c.CourseCode).ToListAsync(ct))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var errors = new List<string>();
-        foreach (var (row, name, code) in rows)
+        foreach (var (row, name, code, planned) in rows)
         {
             if (name.Length is 0 or > 100 || code.Length is 0 or > 50) errors.Add($"Row {row}: Check course name and code.");
+            else if (!int.TryParse(planned, out var count) || count < 1) errors.Add($"Row {row}: Enter a positive whole number of assessments.");
             else if (!codes.Add(code)) errors.Add($"Row {row}: Course code already exists.");
             else db.Course.Add(new Course { Id = Guid.NewGuid().ToString(), CollegeId = collegeId, CourseName = name,
-                CourseCode = code, Description = "", QualificationId = qualificationId, IsActive = true,
+                ExpectedAssessmentCount = count, CourseCode = code, Description = "", QualificationId = qualificationId, IsActive = true,
                 CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow });
         }
         await db.SaveChangesAsync(ct);
@@ -168,6 +172,7 @@ public sealed partial class CollegeWorkspaceController
         }
         foreach (var item in batch.Items)
             db.TrimesterCourse.Add(new TrimesterCourse { Id = Guid.NewGuid().ToString(), CollegeId = collegeId,
+                ExpectedAssessmentCount = await PlannedCount(collegeId, item.CourseId, ct),
                 CourseId = item.CourseId, TrimesterId = item.TrimesterId, TutorId = string.IsNullOrWhiteSpace(item.TutorId) ? null : item.TutorId,
                 RegistrationDate = DateTime.UtcNow, CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow, IsActive = true });
         await db.SaveChangesAsync(ct);
