@@ -192,11 +192,17 @@ namespace LOTA.Test
 
             _mockUserManager.Setup(um => um.DeleteAsync(user))
                 .ReturnsAsync(IdentityResult.Success);
+            var enrolments = new Mock<IStudentCourseRepository>();
+            var scores = new Mock<IStudentScoreRepository>();
+            _mockUnitOfWork.SetupGet(u => u.studentCourseRepository).Returns(enrolments.Object);
+            _mockUnitOfWork.SetupGet(u => u.studentScoreRepository).Returns(scores.Object);
 
             await _service.DeleteStudentAsync("1");
 
-            var student = await _service.GetStudentByIdAsync("1");
-            Assert.Null(student);
+            enrolments.Verify(r => r.RemoveAllByStudentId("1"), Times.Once);
+            scores.Verify(r => r.RemoveAllByStudentId("1"), Times.Once);
+            _mockUnitOfWork.Verify(u => u.SaveAsync(), Times.Once);
+            _mockUserManager.Verify(um => um.DeleteAsync(user), Times.Once);
         }
 
 

@@ -1,182 +1,20 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
-// The .NET Foundation licenses this file to you under the MIT license.
-#nullable disable
-
-using System;
-using System.ComponentModel.DataAnnotations;
-using System.Threading.Tasks;
-using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using Microsoft.Extensions.Logging;
-using LOTA.Model;
 
-namespace LOTAWeb.Areas.Identity.Pages.Account.Manage
+namespace LOTAWeb.Areas.Identity.Pages.Account.Manage;
+
+// Keep Identity's generated URLs working. The React client checks the authenticated
+// session, including whether a first-login password change is mandatory.
+[AllowAnonymous]
+public class ChangePasswordModel(IConfiguration configuration) : PageModel
 {
-    public class ChangePasswordModel : PageModel
+    public IActionResult OnGet() => RedirectToForm();
+    public IActionResult OnPost() => RedirectToForm();
+
+    private IActionResult RedirectToForm()
     {
-        private readonly UserManager<ApplicationUser> _userManager;
-        private readonly SignInManager<ApplicationUser> _signInManager;
-        private readonly ILogger<ChangePasswordModel> _logger;
-
-        public ChangePasswordModel(
-            UserManager<ApplicationUser> userManager,
-            SignInManager<ApplicationUser> signInManager,
-            ILogger<ChangePasswordModel> logger)
-        {
-            _userManager = userManager;
-            _signInManager = signInManager;
-            _logger = logger;
-        }
-
-        /// <summary>
-        ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-        ///     directly from your code. This API may change or be removed in future releases.
-        /// </summary>
-        [BindProperty]
-        public InputModel Input { get; set; }
-
-        /// <summary>
-        ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-        ///     directly from your code. This API may change or be removed in future releases.
-        /// </summary>
-        [TempData]
-        public string StatusMessage { get; set; }
-
-        /// <summary>
-        /// Whether password change is required (first login)
-        /// </summary>
-        [BindProperty(SupportsGet = true)]
-        public bool MustChange { get; set; } = false;
-
-        /// <summary>
-        /// Return URL after password change
-        /// </summary>
-        [BindProperty(SupportsGet = true)]
-        public string ReturnUrl { get; set; }
-
-        /// <summary>
-        ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-        ///     directly from your code. This API may change or be removed in future releases.
-        /// </summary>
-        public class InputModel
-        {
-            /// <summary>
-            ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-            ///     directly from your code. This API may change or be removed in future releases.
-            /// </summary>
-            [Required]
-            [DataType(DataType.Password)]
-            [Display(Name = "Current password")]
-            public string OldPassword { get; set; }
-
-            /// <summary>
-            ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-            ///     directly from your code. This API may change or be removed in future releases.
-            /// </summary>
-            [Required]
-            [StringLength(100, ErrorMessage = "The {0} must be at least {2} and at max {1} characters long.", MinimumLength = 6)]
-            [DataType(DataType.Password)]
-            [Display(Name = "New password")]
-            public string NewPassword { get; set; }
-
-            /// <summary>
-            ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-            ///     directly from your code. This API may change or be removed in future releases.
-            /// </summary>
-            [DataType(DataType.Password)]
-            [Display(Name = "Confirm new password")]
-            [Compare("NewPassword", ErrorMessage = "The new password and confirmation password do not match.")]
-            public string ConfirmPassword { get; set; }
-        }
-
-        public async Task<IActionResult> OnGetAsync()
-        {
-            var user = await _userManager.GetUserAsync(User);
-            if (user == null)
-            {
-                return NotFound($"Unable to load user with ID '{_userManager.GetUserId(User)}'.");
-            }
-
-            var hasPassword = await _userManager.HasPasswordAsync(user);
-            if (!hasPassword)
-            {
-                return RedirectToPage("./SetPassword");
-            }
-
-            return Page();
-        }
-
-        public async Task<IActionResult> OnPostAsync()
-        {
-            if (!ModelState.IsValid)
-            {
-                return Page();
-            }
-
-            var user = await _userManager.GetUserAsync(User);
-            if (user == null)
-            {
-                return NotFound($"Unable to load user with ID '{_userManager.GetUserId(User)}'.");
-            }
-            // Check if the old password correct
-            var isCorrectoldPassword = await _userManager.CheckPasswordAsync(user, Input.OldPassword);
-            if (!isCorrectoldPassword)
-            {
-                ModelState.AddModelError(string.Empty, "Current password is not correct.");
-                return Page();
-            }
-
-            // Check if the new password is the same as the current password
-            var isSamePassword = await _userManager.CheckPasswordAsync(user, Input.NewPassword);
-            if (isSamePassword)
-            {
-                ModelState.AddModelError(string.Empty, "New password cannot be the same as the current one.");
-                return Page();
-            }
-
-            var changePasswordResult = await _userManager.ChangePasswordAsync(user, Input.OldPassword, Input.NewPassword);
-            if (!changePasswordResult.Succeeded)
-            {
-                foreach (var error in changePasswordResult.Errors)
-                {
-                    ModelState.AddModelError(string.Empty, error.Description);
-                }
-                return Page();
-            }
-           
-            // If forced password change, clear MustChangePassword flag
-            if (MustChange && user.MustChangePassword)
-            {
-                user.MustChangePassword = false;
-                await _userManager.UpdateAsync(user);
-            }
-
-            await _signInManager.RefreshSignInAsync(user);
-            _logger.LogInformation("User changed their password successfully.");
-            
-            // If forced password change, redirect to appropriate area
-            if (MustChange)
-            {
-                var roles = await _userManager.GetRolesAsync(user);
-                if (roles.Contains(LOTA.Utility.Roles.Role_Admin))
-                {
-                    return LocalRedirect("/Admin");
-                }
-                else if (roles.Contains(LOTA.Utility.Roles.Role_Tutor))
-                {
-                    return LocalRedirect("/Tutor");
-                }
-                else if (roles.Contains(LOTA.Utility.Roles.Role_Student))
-                {
-                    return LocalRedirect("/Student");
-                }
-                return LocalRedirect(ReturnUrl ?? "/");
-            }
-            
-            // logout and redirect to login page with success message
-            await _signInManager.SignOutAsync();
-            return RedirectToPage("/Account/Login", new { area = "Identity", message = "PasswordChanged" });
-        }
+        var origin = configuration["FrontendOrigin"]?.TrimEnd('/');
+        return Redirect($"{origin}/change-password");
     }
 }

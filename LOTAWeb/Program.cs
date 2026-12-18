@@ -106,6 +106,85 @@ app.UseStaticFiles();
 
 app.UseRouting();
 app.UseAuthentication();
+app.Use(async (context, next) =>
+{
+    var route = context.Request.RouteValues;
+    var controller = route["controller"] as string;
+    if (HttpMethods.IsGet(context.Request.Method)
+        && string.Equals(controller, "LOResult", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(route["action"] as string, "Index", StringComparison.OrdinalIgnoreCase)
+        && (route["area"] as string)?.ToLowerInvariant() is "admin" or "tutor" or "student")
+    {
+        var frontend = app.Configuration["FrontendOrigin"]?.TrimEnd('/');
+        var target = (route["area"] as string)?.ToLowerInvariant() switch
+        {
+            "tutor" => "tutor-results",
+            "student" => "student-results",
+            _ => "results"
+        };
+        context.Response.Redirect($"{frontend}/{target}{context.Request.QueryString}");
+        return;
+    }
+    if (HttpMethods.IsGet(context.Request.Method)
+        && string.Equals(controller, "LOScore", StringComparison.OrdinalIgnoreCase)
+        && (route["action"] as string)?.ToLowerInvariant() is "index" or "score"
+        && (route["area"] as string)?.ToLowerInvariant() is "admin" or "tutor")
+    {
+        var frontend = app.Configuration["FrontendOrigin"]?.TrimEnd('/');
+        var target = string.Equals(route["area"] as string, "Tutor", StringComparison.OrdinalIgnoreCase) ? "tutor-scores" : "scores";
+        var id = route["id"] as string ?? context.Request.Query["id"].FirstOrDefault();
+        var query = string.Equals(route["action"] as string, "Score", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(id)
+            ? QueryString.Create("offeringId", id) : context.Request.QueryString;
+        context.Response.Redirect($"{frontend}/{target}{query}");
+        return;
+    }
+    if (HttpMethods.IsGet(context.Request.Method)
+        && string.Equals(controller, "Assessment", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(route["action"] as string, "Index", StringComparison.OrdinalIgnoreCase)
+        && (route["area"] as string)?.ToLowerInvariant() is "admin" or "tutor")
+    {
+        var frontend = app.Configuration["FrontendOrigin"]?.TrimEnd('/');
+        var target = string.Equals(route["area"] as string, "Tutor", StringComparison.OrdinalIgnoreCase)
+            ? "tutor-assessments" : "assessments";
+        context.Response.Redirect($"{frontend}/{target}{context.Request.QueryString}");
+        return;
+    }
+    if (HttpMethods.IsGet(context.Request.Method) && string.Equals(controller, "Course", StringComparison.OrdinalIgnoreCase))
+    {
+        var area = (route["area"] as string)?.ToLowerInvariant();
+        var action = (route["action"] as string)?.ToLowerInvariant();
+        var destination = (area, action) switch
+        {
+            ("admin", "index" or "details") => "courses",
+            ("admin", "courseoffering" or "addcourseoffering") => "offerings",
+            ("tutor", "index" or "details" or "courseoffering" or "edit") => "tutor-courses",
+            _ => null
+        };
+        if (destination != null)
+        {
+            var query = context.Request.QueryString;
+            if (action is "details" or "edit")
+                query = QueryString.Create(action, route["id"]?.ToString() ?? context.Request.Query["id"].ToString());
+            if (action == "addcourseoffering") query = QueryString.Create("add", "1");
+            var frontend = app.Configuration["FrontendOrigin"]?.TrimEnd('/');
+            context.Response.Redirect($"{frontend}/{destination}{query}");
+            return;
+        }
+    }
+    var page = string.Equals(controller, "Trimester", StringComparison.OrdinalIgnoreCase) ? "trimesters"
+        : string.Equals(controller, "Qualification", StringComparison.OrdinalIgnoreCase) ? "qualifications"
+        : string.Equals(controller, "Tutor", StringComparison.OrdinalIgnoreCase) ? "tutors"
+        : string.Equals(controller, "Student", StringComparison.OrdinalIgnoreCase) ? "students" : null;
+    if (page != null && HttpMethods.IsGet(context.Request.Method)
+        && string.Equals(route["area"] as string, "Admin", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(route["action"] as string, "Index", StringComparison.OrdinalIgnoreCase))
+    {
+        var origin = app.Configuration["FrontendOrigin"]?.TrimEnd('/');
+        context.Response.Redirect($"{origin}/{page}{context.Request.QueryString}");
+        return;
+    }
+    await next(context);
+});
 app.UseMiddleware<LegacyCollegeGuard>();
 app.UseAuthorization();
 app.MapRazorPages();

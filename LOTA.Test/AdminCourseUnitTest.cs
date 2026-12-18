@@ -82,6 +82,8 @@ namespace LOTA.Test
             var mockUnitOfWork = new Mock<IUnitOfWork>();
             mockUnitOfWork.Setup(r => r.courseRepository.AddAsync(It.IsAny<Course>()))
                   .ReturnsAsync((Course c) => c); 
+            mockUnitOfWork.Setup(r => r.qualificationRepository.GetByIdAsync("Q1", It.IsAny<string>()))
+                .ReturnsAsync(new Qualification { Id = "Q1" });
 
             mockUnitOfWork.Setup(r => r.learningOutcomeRepository.AddRangeAsync(It.IsAny<IEnumerable<LearningOutcome>>()))
                       .ReturnsAsync(new List<LearningOutcome>());
@@ -277,11 +279,13 @@ namespace LOTA.Test
             var service = new CourseService(mockUnitOfWork.Object);
             
             // Act
-            //await service.AddStudentsToCourseAsync(courseId, studentIds,trimesterId);
+            await service.AddStudentsToCourseOfferingAsync(courseId, studentIds, trimesterId);
 
             // Assert
             // Verify that Remove is called once and that the Course object Id passed in is the expected value
-            //mockTrimesterRepo.Verify(r => r.GetAsync(It.Is<Trimester>(c => c.Id == trimesterId), It.IsAny<string>()), Times.Once);
+            foreach (var id in studentIds)
+                mockStudentCourseRepo.Verify(r => r.AddAsync(It.Is<StudentCourse>(s =>
+                    s.StudentId == id && s.CourseOfferingId == courseId && s.TrimesterId == trimesterId)), Times.Once);
             // Verify that SaveAsync is called once
             mockUnitOfWork.Verify(u => u.SaveAsync(), Times.Once);
         }
@@ -296,7 +300,7 @@ namespace LOTA.Test
 
             var testCourseId = "course-123";
             string studentId = "student123";
-            var enrollment = new StudentCourse { CourseOfferingId = testCourseId, StudentId = studentId };
+            var enrollment = new StudentCourse { Id = "enrolment", CourseOfferingId = testCourseId, StudentId = studentId };
             mockUnitOfWork.Setup(u => u.studentCourseRepository).Returns(studentCourseRepositoryMock.Object);
             mockUnitOfWork.Setup(u => u.SaveAsync()).ReturnsAsync(1);
 
@@ -305,7 +309,7 @@ namespace LOTA.Test
                 .ReturnsAsync(enrollment);
             var service = new CourseService(mockUnitOfWork.Object);
             // Act
-            //await service.RemoveStudentFromCourseAsync(testCourseId, studentId);
+            await service.RemoveStudentFromCourseOfferingAsync(testCourseId, studentId);
 
             // Assert
             // Verify that Remove is called once and that the Course object Id passed in is the expected value

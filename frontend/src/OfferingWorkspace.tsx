@@ -1,113 +1,187 @@
 import { Fragment, useEffect, useState } from 'react'
-import { Alert, Button, Loader, Select, Stack, Table, Title } from '@mantine/core'
-import AssessmentForm from './AssessmentForm'
+import { Alert, Badge, Button, Group, Loader, Modal, Paper, Select, Stack, Switch, Table, Text, TextInput, Title } from '@mantine/core'
+import { CourseDialog, Icon } from './CourseControls'
+import { useRecords, write } from './courseApi'
+import type { AssessmentGroup } from './AssessmentManager'
 import ScoreSheet, { type Sheet } from './ScoreSheet'
+import { passed, percentage, sumMarks } from './resultMath'
 
-const titles = { assessments: 'Manage Assessments', scores: 'LO Scores', results: 'LO Results' }
-type Props = { collegeId: string; tutor: boolean; section: keyof typeof titles }
-type Offering = { id: string; courseId: string; courseCode: string; courseName: string; academicYear: number; trimesterNumber: number }
-type Assessment = { id: string; assessmentName: string; weight: number; score: number }
-
-async function read<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal, cache: 'no-store' })
-  if (!response.ok) throw new Error('Unable to load records. Please check your access and try again.')
-  return response.json()
+type Student = Sheet['students'][number]
+type Mark = Sheet['outcomes'][number] & {
+  assessment: string; score?: number; retake: boolean; absent: boolean; history: number[]
 }
+type Retake = { student: Student; marks: Mark[] }
 
-// Each selector mounts a fresh child when its selection changes.
-function useRecords<T>(url: string) {
-  const [records, setRecords] = useState<T[]>()
-  const [error, setError] = useState('')
-  useEffect(() => {
-    const abort = new AbortController()
-    read<T[]>(url, abort.signal).then(setRecords).catch(e => {
-      if (!abort.signal.aborted) setError(e.message)
-    })
-    return () => abort.abort()
-  }, [url])
-  return { records, error }
-}
-
-export default function OfferingWorkspace(props: Props) {
-  const { collegeId, tutor, section } = props
-  const { records, error } = useRecords<Offering>(`/api/colleges/${collegeId}/${tutor ? 'tutor' : 'workspace'}/offerings`)
-  const [id, select] = useState<string | null>(null)
-  const offering = records?.find(o => o.id === id)
-  return <Stack>
-    <Title order={2}>{titles[section]}</Title>
-    {error ? <Alert color="red">{error}</Alert> : !records ? <Loader /> : !records.length ?
-      <Alert>No course offerings available.</Alert> :
-      <Select label="Course offering" placeholder="Select a course offering" searchable clearable
-        value={id} onChange={select} data={records.map(o => ({ value: o.id,
-          label: `${o.courseCode} — ${o.courseName} · ${o.academicYear} T${o.trimesterNumber}` }))} />}
-    {offering && (section === 'assessments' ?
-      <AssessmentForm key={id} collegeId={collegeId} courseId={offering.courseId} offeringId={offering.id}
-        tutorMode={tutor} onClose={() => select(null)} /> :
-      <Assessments key={id} {...props} offeringId={offering.id} />)}
+export default function OfferingWorkspace({ collegeId, tutor }: { collegeId: string; tutor: boolean }) {
+  const base = '/api/colleges/' + encodeURIComponent(collegeId)
+  const offerings = useRecords<AssessmentGroup>(base + '/assessments/management?tutor=' + tutor)
+  const label = tutor ? 'Course' : 'Course Offering'
+  const [id, select] = useState<string | null>(() => new URLSearchParams(location.search).get('courseOfferingId'))
+  const [all, includeAll] = useState(!!id)
+  const group = offerings.data.find(g => g.id === id)
+  function choose(value: string | null) {
+    select(value)
+    history.replaceState(null, '', location.pathname + (value ? '?courseOfferingId=' + encodeURIComponent(value) : ''))
+  }
+  return <Stack gap="md">
+    <div><Title order={2} fz={32}><span style={{ color: '#0d6efd' }}><Icon name="chart-line" /></span> Student LO Results</Title>
+      <Text c="dimmed">View and manage student learning outcome results for {tutor ? 'your courses' : 'course offerings'}</Text>
+    </div>
+    <Paper p="md" shadow="sm" radius="md">
+      <Title order={3} fz={20} mb="sm"><span style={{ color: '#0d6efd' }}><Icon name="filter" /></span> Select {label}</Title>
+      {offerings.loading ? <Loader /> : offerings.error ? <Alert color="red">{offerings.error}</Alert> :
+        <Select label={label} placeholder="Type to search course code or name..." searchable clearable maw={560}
+          value={group?.id ?? null} onChange={choose} nothingFoundMessage="No matching courses"
+          data={offerings.data.filter(g => g.current || all).map(g => ({ value: g.id,
+            label: g.courseCode + ' - ' + g.courseName + ' - Tri ' + g.trimesterNumber + ' ' + g.academicYear }))} />}
+      {offerings.data.some(g => !g.current) && <Switch mt="sm" label="Include other trimesters" checked={all}
+        onChange={e => { includeAll(e.currentTarget.checked); if (!e.currentTarget.checked && !group?.current) choose(null) }} />}
+    </Paper>
+    {!offerings.loading && !offerings.error && (!group ?
+      <Paper p={48} shadow="sm" ta="center" c="dimmed"><Text fz={32}><Icon name="chart-line" /></Text>
+        <Text>{id ? 'Course offering unavailable.' : 'Please select a ' + label.toLowerCase() + ' from the dropdown above to view learning outcome results.'}</Text>
+      </Paper> : !group.assessments.length ? <Alert title="No Results Found">No assessments for this course offering.</Alert>
+        : <Results key={group.id} group={group} collegeId={collegeId} base={base} />)}
   </Stack>
 }
 
-function Assessments({ collegeId, tutor, section, offeringId }: Props & { offeringId: string }) {
-  const base = `/api/colleges/${collegeId}`
-  const { records, error } = useRecords<Assessment>(`${base}/${tutor ? 'tutor/' : ''}offerings/${offeringId}/assessments`)
-  const [id, select] = useState<string | null>(null)
-  if (error) return <Alert color="red">{error}</Alert>
-  if (!records) return <Loader />
-  if (!records.length) return <Alert>No assessments for this offering.</Alert>
-  if (id) return <ScoreSheet collegeId={collegeId} assessmentId={id} onClose={() => select(null)} />
-  if (section === 'results') return <Results base={base} assessments={records} edit={select} />
-  return <Select label="Assessment" placeholder="Select an assessment" searchable onChange={select}
-    data={records.map(a => ({ value: a.id, label: a.assessmentName }))} />
-}
-
-function Results({ base, assessments, edit }: { base: string; assessments: Assessment[]; edit: (id: string) => void }) {
+function Results({ group, collegeId, base }: { group: AssessmentGroup; collegeId: string; base: string }) {
   const [sheets, setSheets] = useState<Sheet[]>()
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [version, refresh] = useState(0)
+  const [dialog, setDialog] = useState<Retake>()
+  const [edit, setEdit] = useState<string>()
+  const assessments = group.assessments
   useEffect(() => {
     const abort = new AbortController()
-    Promise.all(assessments.map(a => read<Sheet>(`${base}/assessments/${a.id}/scores`, abort.signal)))
-      .then(setSheets).catch(e => { if (!abort.signal.aborted) setError(e.message) })
+    Promise.all(assessments.map(async a => {
+      const r = await fetch(base + '/assessments/' + encodeURIComponent(a.id) + '/scores', { signal: abort.signal, cache: 'no-store' })
+      if (!r.ok) throw new Error('Unable to load all assessments. Check your access and try again.')
+      return r.json() as Promise<Sheet>
+    })).then(data => { if (!abort.signal.aborted) setSheets(data) })
+      .catch(e => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
-  }, [base, assessments])
-  if (error) return <Alert color="red">{error}</Alert>
+  }, [base, assessments, version])
+  function reload(message = '') {
+    setDialog(undefined)
+    setEdit(undefined)
+    setNotice(message)
+    setSheets(undefined)
+    setError('')
+    refresh(n => n + 1)
+  }
+  if (error) return <Alert color="red">{error} <Button variant="subtle" onClick={() => reload()}>Retry</Button></Alert>
   if (!sheets) return <Loader />
   const students = sheets[0].students
-  const maximum = assessments.reduce((sum, a) => sum + a.score, 0)
-  const scores = sheets.map(s => new Map(s.scores.map(row => [row.studentId, row])))
+  const records = sheets.map(sheet => new Map(sheet.scores.map(row => [row.studentId, row])))
+  const maximum = sumMarks(assessments.map(a => a.score))
   return <>
-    <div>Students: {students.length} · Assessments: {assessments.length}</div>
-    <Table.ScrollContainer minWidth={640}>
-      <Table striped withColumnBorders bg="white">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th rowSpan={2}>Student</Table.Th>
-            {assessments.map((a, i) => <Table.Th key={a.id} colSpan={sheets[i].outcomes.length + 1}>
-              <Button variant="subtle" onClick={() => edit(a.id)}>{a.assessmentName} ({a.weight}%)</Button>
-            </Table.Th>)}
-            <Table.Th rowSpan={2}>Overall Score</Table.Th>
-          </Table.Tr>
-          <Table.Tr>{sheets.map((sheet, i) => <Fragment key={assessments[i].id}>
-            {sheet.outcomes.map(lo => <Table.Th key={lo.id}>{lo.name} / {lo.maximum}</Table.Th>)}
-            <Table.Th>Total / {assessments[i].score}</Table.Th>
-          </Fragment>)}</Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>{students.map(student => {
-          const rows = scores.map(map => map.get(student.studentId))
-          const total = rows.reduce((sum, row) => sum + (row?.totalScore ?? 0), 0)
-          return <Table.Tr key={student.studentId}>
-            <Table.Td>{student.firstName} {student.lastName}<br />{student.email}</Table.Td>
-            {sheets.map((sheet, i) => <Fragment key={assessments[i].id}>
-              {sheet.outcomes.map(lo => {
-                const active = rows[i]?.scores.find(s => s.isActive && s.assessmentLearningOutcomeId === lo.id)
-                return <Table.Td key={lo.id}>{active?.score ?? '—'}{active?.isRetake && ' (retake)'}</Table.Td>
-              })}
-              <Table.Td>{rows[i]?.totalScore ?? '—'}</Table.Td>
-            </Fragment>)}
-            <Table.Td>{rows.every(Boolean) ? `${Number(total.toFixed(2))} / ${maximum}` : 'Pending'}</Table.Td>
-          </Table.Tr>
-        })}</Table.Tbody>
-      </Table>
-    </Table.ScrollContainer>
-    <small>Select an assessment to view or edit scores. Totals retain original marks after retakes.</small>
+    <Paper p="md" shadow="sm" radius="md">
+      <Group justify="space-between">
+        <Title order={3} fz={24}><span style={{ color: '#0d6efd' }}><Icon name="graduation-cap" /></span> Student LO Results - {group.courseName}</Title>
+        <Badge color="#198754" tt="none" size="lg">{students.length} Students</Badge>
+      </Group>
+      <Text c="dimmed" size="sm" mt="xs">{assessments.map(a => a.assessmentName + ' ' + a.weight + '%').join(' · ')}</Text>
+    </Paper>
+    {notice && <Alert color="green">{notice}</Alert>}
+    {!students.length ? <Alert title="No Results Found">No active students found. Check enrolments and Student roles for this college.</Alert> :
+      <Paper shadow="sm" radius="md" style={{ overflowX: 'auto' }}>
+        <Table miw={800} withColumnBorders highlightOnHover ta="center" verticalSpacing="sm">
+          <Table.Thead bg="#f8f9fa">
+            <Table.Tr><Table.Th ta="center" miw={155} rowSpan={2}>Student</Table.Th>
+              {assessments.map((a, i) => <Table.Th key={a.id} ta="center" colSpan={Math.max(1, sheets[i].outcomes.length)}>
+                <Button variant="subtle" title="View LO Scores" onClick={() => setEdit(a.id)}>{a.assessmentName}</Button>
+                <Group gap={6} justify="center"><Badge color="blue">{a.weight}%</Badge><Badge color="gray" tt="none">Max Score: {a.score}</Badge></Group>
+              </Table.Th>)}
+              <Table.Th rowSpan={2} ta="center" miw={140}>Overall Score</Table.Th>
+              <Table.Th rowSpan={2} ta="center" miw={240}>LO Overview &amp; Actions</Table.Th>
+            </Table.Tr>
+            <Table.Tr>{sheets.map((sheet, i) => <Fragment key={assessments[i].id}>
+              {sheet.outcomes.length ? sheet.outcomes.map(o => <Table.Th key={o.id} ta="center" miw={122}>{o.name}<Text size="xs" c="dimmed">Max: {o.maximum}</Text></Table.Th>) : <Table.Th>No outcomes</Table.Th>}
+            </Fragment>)}</Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>{students.map(student => {
+            const rows = records.map(map => map.get(student.studentId))
+            const total = sumMarks(rows.map(r => r?.status === 'NotAttended' ? 0 : r?.totalScore ?? 0))
+            const byOutcome = new Map<string, Mark[]>()
+            const columns = sheets.map((sheet, i) => sheet.outcomes.map(o => {
+              const history = rows[i]?.scores.filter(s => s.assessmentLearningOutcomeId === o.id) ?? []
+              const active = history.find(s => s.isActive)
+              const mark: Mark = { ...o, assessment: sheet.assessmentName, score: active?.score, retake: !!active?.isRetake,
+                absent: rows[i]?.status === 'NotAttended', history: history.filter(s => !s.isActive).map(s => s.score) }
+              if (o.maximum > 0) byOutcome.set(o.loId, [...(byOutcome.get(o.loId) ?? []), mark])
+              return mark
+            }))
+            const complete = maximum > 0 && rows.every(Boolean) && columns.every(marks => marks.length && marks.every(m => m.absent || !m.maximum || m.score != null))
+            const pass = passed(total, maximum)
+            return <Table.Tr key={student.studentId}>
+              <Table.Td><Text fw={600}>{student.firstName} {student.lastName}</Text><Text size="sm" c="dimmed">{student.studentNo || student.email}</Text></Table.Td>
+              {columns.map((marks, i) => <Fragment key={assessments[i].id}>
+                {!marks.length ? <Table.Td>—</Table.Td> : rows[i]?.status === 'NotAttended' ?
+                  <Table.Td colSpan={marks.length}><Badge color="orange" tt="none">Not Attended</Badge></Table.Td>
+                  : marks.map(m => <Table.Td key={m.id}><MarkCell mark={m} /></Table.Td>)}
+              </Fragment>)}
+              <Table.Td>{complete ? <Stack gap={4} align="center">
+                <Text fw={700}>{total}/{maximum}</Text>
+                <Text c={pass ? 'green' : 'red'} fw={600}>{percentage(total, maximum)}</Text>
+                <Badge color={pass ? 'green' : 'red'} tt="none">{pass ? 'Course Passed' : 'Course Failed'}</Badge>
+              </Stack> : 'Pending'}</Table.Td>
+              <Table.Td><Stack gap="xs">{Array.from(byOutcome.entries()).sort((a,b) => a[1][0].name.localeCompare(b[1][0].name)).map(([id, marks]) => {
+                const missing = marks.some(m => m.score == null && !m.absent)
+                const absent = marks.some(m => m.absent)
+                const failed = marks.filter(m => m.score != null && !passed(m.score, m.maximum))
+                const retake = marks.some(m => m.retake)
+                const ok = !failed.length && !absent
+                return <Group key={id} gap="xs" wrap="nowrap">
+                  <Text fw={600} size="sm">{marks[0].name}</Text>
+                  <Badge color={missing ? 'gray' : ok ? 'green' : 'red'} variant="light">
+                    {missing ? 'Pending' : (retake ? 'Retake ' : '') + (ok ? 'Passed' : 'Failed')}
+                  </Badge>
+                  {complete && pass && !absent && !retake && failed.length > 0 &&
+                    <Button size="compact-xs" color="#198754" leftSection={<Icon name="redo" />} onClick={() => setDialog({ student, marks: failed })}>Retake</Button>}
+                </Group>
+              })}</Stack></Table.Td>
+            </Table.Tr>
+          })}</Table.Tbody>
+        </Table>
+      </Paper>}
+    <Text size="sm" c="dimmed">Overall scores use original marks. Each learning outcome needs at least 50% in every assessment.</Text>
+    {edit && <Modal opened size="95%" title="LO Scores" onClose={() => reload()}>
+      <ScoreSheet collegeId={collegeId} assessmentId={edit} onClose={() => reload()} />
+    </Modal>}
+    {dialog && <RetakeForm data={dialog} close={() => setDialog(undefined)} done={() => reload('Retake scores saved.')}
+      url={base + '/offerings/' + encodeURIComponent(group.id) + '/results/students/' + encodeURIComponent(dialog.student.studentId) + '/retakes'} />}
   </>
+}
+
+function MarkCell({ mark }: { mark: Mark }) {
+  if (!mark.maximum) return <>—</>
+  if (mark.score == null) return <Text c="dimmed" size="sm">Pending</Text>
+  const ok = passed(mark.score, mark.maximum)
+  return <Paper p={6} bg={ok ? '#eaf7ef' : '#fff1f1'} c={ok ? '#146c43' : '#b02a37'}>
+    <Text fw={700}>{mark.score}/{mark.maximum}</Text><Text size="sm">{percentage(mark.score, mark.maximum)}</Text>
+    <Text fz={11} fw={700}>{mark.retake && 'RETAKE '}{ok ? 'PASSED' : 'FAILED'}</Text>
+    {!!mark.history.length && <details><summary style={{ cursor: 'pointer', fontSize: 12 }}>History</summary>
+      {mark.history.map((n,i) => <Text key={i} size="xs">{n}/{mark.maximum} ({percentage(n, mark.maximum)})</Text>)}
+    </details>}
+  </Paper>
+}
+
+function RetakeForm({ data, close, done, url }: { data: Retake; close: () => void; done: () => void; url: string }) {
+  const [values, setValues] = useState<Record<string, string>>({})
+  const valid = data.marks.every(m => values[m.id]?.trim() && Number(values[m.id]) >= 0 && Number(values[m.id]) <= m.maximum)
+  return <CourseDialog title={'Retake - ' + data.marks[0].name} action="Save Retake Scores" disabled={!valid} close={close}
+    submit={async () => {
+      await write(url, 'POST', { outcomeId: data.marks[0].loId, scores: data.marks.map(m => ({ mappingId: m.id, score: Number(values[m.id]) })) })
+      done()
+    }}>
+    <Text fw={600}>{data.student.firstName} {data.student.lastName} · {data.student.studentNo || data.student.email}</Text>
+    {data.marks.map(m => <Paper key={m.id} p="sm" withBorder>
+      <Text fw={600}>{m.assessment}</Text>
+      <Text size="sm">Current Score: {m.score}/{m.maximum} ({percentage(m.score!, m.maximum)})</Text>
+      <TextInput mt="xs" label="New Score" type="number" placeholder="Enter new score" required min={0} max={m.maximum} step="0.01"
+        value={values[m.id] ?? ''} onChange={e => setValues({ ...values, [m.id]: e.currentTarget.value })} />
+    </Paper>)}
+  </CourseDialog>
 }

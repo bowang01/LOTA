@@ -52,7 +52,8 @@ public sealed class AuthController(
             return Unauthorized();
         var roles = await userManager.GetRolesAsync(user);
         var displayName = string.IsNullOrWhiteSpace(user.FirstName) ? user.LastName : user.FirstName;
-        return Ok(new { userId = user.Id, userName = user.UserName, displayName, mustChangePassword = user.MustChangePassword, roles });
+        var hasPassword = await userManager.HasPasswordAsync(user);
+        return Ok(new { hasPassword, userId = user.Id, userName = user.UserName, displayName, mustChangePassword = user.MustChangePassword, roles });
     }
 
     [HttpPost("change-password")]
@@ -63,14 +64,22 @@ public sealed class AuthController(
         var user = await userManager.GetUserAsync(User);
         if (user is null || !user.IsActive)
             return Unauthorized();
+        if (request.CurrentPassword == request.NewPassword)
+            return BadRequest(new { message = "Choose a password different from your current password." });
+
+        // Identity saves the tracked account together with the new hash and security stamp.
+        var required = user.MustChangePassword;
+        user.MustChangePassword = false;
         var result = await userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
         if (!result.Succeeded)
+        {
+            user.MustChangePassword = required;
             return BadRequest(new { message = string.Join(" ", result.Errors.Select(error => error.Description)) });
-        user.MustChangePassword = false;
-        var update = await userManager.UpdateAsync(user);
-        if (!update.Succeeded)
-            return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Password changed, but account update failed. Please contact an administrator." });
-        await signInManager.RefreshSignInAsync(user);
+        }
+        if (required)
+            await signInManager.RefreshSignInAsync(user);
+        else
+            await signInManager.SignOutAsync();
         return NoContent();
     }
 
@@ -85,4 +94,4 @@ public sealed class AuthController(
 }
 
 public sealed record LoginRequest([Required, EmailAddress] string Email, [Required] string Password, bool RememberMe);
-public sealed record ChangePasswordRequest([Required] string CurrentPassword, [Required] string NewPassword);
+public sealed record ChangePasswordRequest([Required] string CurrentPassword, [Required, StringLength(100, MinimumLength = 6)] string NewPassword);

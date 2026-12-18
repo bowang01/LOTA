@@ -76,7 +76,7 @@ namespace LOTA.Test
         }
 
         [Fact]
-        public async Task GetCurrentTrimesterAsync_ShouldReturnCurrentTrimesterDTO()
+        public async Task GetLatestTrimesterAsync_ShouldReturnLatestTrimesterDTO()
         {
             var now = DateTime.Now;
             var trimester = new Trimester
@@ -87,8 +87,7 @@ namespace LOTA.Test
                                   now.Month >= 7 && now.Month <= 10 ? 2 : 3,
                 IsActive = true
             };
-            _trimesterRepoMock.Setup(r => r.GetActiveTrimestersAsync())
-                .ReturnsAsync(new List<Trimester> { trimester });
+            _trimesterRepoMock.Setup(r => r.GetLatestTrimestersAsync()).ReturnsAsync(trimester);
 
             var result = await _service.GetLatestTrimesterAsync();
 
@@ -149,6 +148,8 @@ namespace LOTA.Test
         public async Task DeleteAsync_ShouldRemoveTrimester()
         {
             var trimester = new Trimester { Id = "7" };
+            _unitOfWorkMock.Setup(u => u.trimesterCourseRepository.GetTrimesterCoursesByTrimesterAsync("7"))
+                .ReturnsAsync(Array.Empty<TrimesterCourse>());
             _trimesterRepoMock.Setup(r => r.GetByIdAsync("7", It.IsAny<string>())).ReturnsAsync(trimester);
             _unitOfWorkMock.Setup(u => u.SaveAsync()).ReturnsAsync(1);
 

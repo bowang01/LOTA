@@ -1,106 +1,161 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Alert, Button, Checkbox, FormControl, FormControlLabel, InputLabel, MenuItem, Paper, Select, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from './ui'
-import ScoreSheet from './ScoreSheet'
+import { useEffect, useState } from 'react'
+import { Alert, Button, Checkbox, Group, Loader, Paper, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from '@mantine/core'
+import { CourseDialog } from './CourseControls'
+import { useRecords, write } from './courseApi'
+import type { Assessment, AssessmentGroup } from './AssessmentManager'
 
 type AssessmentType = { id: string; assessmentTypeName: string }
 type Outcome = { id: string; loName: string; description: string }
-type Assessment = { id: string; assessmentName: string; assessmentTypeName: string; weight: number; score: number }
-type AssessmentDetail = { id: string; name: string; typeId: string; weight: number; score: number; outcomes: { learningOutcomeId: string; score: number }[] }
+type Detail = { name: string; typeId: string; weight: number; score: number; outcomes: { learningOutcomeId: string; score: number }[] }
+type Props = {
+  base: string; tutor: boolean; groups: AssessmentGroup[]; group?: AssessmentGroup; item?: Assessment; readOnly: boolean
+  close: () => void; saved: (message: string, id: string) => void
+}
+const label = (g: AssessmentGroup) => g.courseCode + ' — ' + g.courseName + ' · ' + g.academicYear + ' T' + g.trimesterNumber
+const units = (n: number) => Math.round(100 * n)
 
-export default function AssessmentForm({ collegeId, offeringId, courseId, onClose, tutorMode = false }: { collegeId: string; offeringId: string; courseId: string; onClose: () => void; tutorMode?: boolean }) {
-  const [types, setTypes] = useState<AssessmentType[]>([]); const [outcomes, setOutcomes] = useState<Outcome[]>([]); const [assessments, setAssessments] = useState<Assessment[]>([])
-  const [name, setName] = useState(''); const [typeId, setTypeId] = useState(''); const [typeName, setTypeName] = useState('')
-  const [weight, setWeight] = useState(''); const [score, setScore] = useState(''); const [scores, setScores] = useState<Record<string, string>>({})
-  const [error, setError] = useState(''); const [busy, setBusy] = useState(false)
-  const [scoreAssessmentId, setScoreAssessmentId] = useState<string>()
-  const [editingId, setEditingId] = useState<string>()
-  const [formOpen, setFormOpen] = useState(false)
-  const [typeFormOpen, setTypeFormOpen] = useState(false)
-  const base = `/api/colleges/${encodeURIComponent(collegeId)}`
-  const assessmentsPath = `${base}/offerings/${encodeURIComponent(offeringId)}/assessments`
-  const outcomesPath = tutorMode ? `${base}/tutor/offerings/${encodeURIComponent(offeringId)}/learning-outcomes` : `${base}/courses/${encodeURIComponent(courseId)}/learning-outcomes`
-  const load = useCallback(async () => {
-    const [typeResponse, outcomeResponse, assessmentResponse] = await Promise.all([`${base}/assessment-types`, outcomesPath, assessmentsPath].map(path => fetch(path, { credentials: 'same-origin', cache: 'no-store' })))
-    if (!typeResponse.ok || !outcomeResponse.ok || !assessmentResponse.ok) throw new Error('Unable to load assessments.')
-    setTypes(await typeResponse.json() as AssessmentType[]); setOutcomes(await outcomeResponse.json() as Outcome[]); setAssessments(await assessmentResponse.json() as Assessment[])
-  }, [base, outcomesPath, assessmentsPath])
+export default function AssessmentForm(props: Props) {
+  const { base, group, item, close } = props
+  const [detail, setDetail] = useState<Detail>()
+  const [error, setError] = useState('')
   useEffect(() => {
-    const abort = new AbortController()
-    Promise.all([`${base}/assessment-types`, outcomesPath, assessmentsPath].map(path => fetch(path, { credentials: 'same-origin', cache: 'no-store', signal: abort.signal }).then(r => { if (!r.ok) throw new Error('Unable to load assessments.'); return r.json() })))
-      .then(([typesData, outcomeData, assessmentData]) => { setTypes(typesData as AssessmentType[]); setOutcomes(outcomeData as Outcome[]); setAssessments(assessmentData as Assessment[]) })
-      .catch(e => { if (!abort.signal.aborted) setError(e.message) })
-    return () => abort.abort()
-  }, [base, outcomesPath, assessmentsPath])
-  async function send(path: string, method: 'POST' | 'PUT' | 'DELETE', data?: object) {
-    const csrf = await fetch('/api/auth/csrf', { credentials: 'same-origin', cache: 'no-store' })
-    if (!csrf.ok) throw new Error('Unable to obtain a security token.')
-    const { token } = await csrf.json() as { token: string }
-    const response = await fetch(path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token }, body: data ? JSON.stringify(data) : undefined })
-    if (!response.ok) {
-      const result = await response.json().catch(() => null) as { message?: string } | null
-      throw new Error(result?.message ?? 'Unable to save assessment.')
+    if (!item || !group) return
+    const controller = new AbortController()
+    fetch(base + '/offerings/' + encodeURIComponent(group.id) + '/assessments/' + encodeURIComponent(item.id),
+      { cache: 'no-store', signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error('Unable to load this assessment. Refresh the list and try again.')
+        return response.json()
+      })
+      .then(setDetail)
+      .catch(e => { if (!controller.signal.aborted) setError(e.message) })
+    return () => controller.abort()
+  }, [base, group, item])
+
+  if (item && !detail) return <CourseDialog action="" title="Assessment" close={close} submit={async () => {}}>
+    {error ? <Alert color="red">{error}</Alert> : <Loader />}
+  </CourseDialog>
+  return <Editor {...props} detail={detail} />
+}
+
+function Editor({ base, tutor, groups, group, item, readOnly, detail, close, saved }: Props & { detail?: Detail }) {
+  const [id, setId] = useState<string | null>(group?.id ?? null)
+  const [allTerms, setAllTerms] = useState(!groups.some(g => g.current && g.active))
+  const [name, setName] = useState(detail?.name ?? '')
+  const [weight, setWeight] = useState(String(detail?.weight ?? ''))
+  const [score, setScore] = useState(String(detail?.score ?? ''))
+  const [typeId, setTypeId] = useState<string | null>(detail?.typeId ?? null)
+  const [createdTypes, setCreatedTypes] = useState<AssessmentType[]>([])
+  const [creating, setCreating] = useState(false)
+  const [typeName, setTypeName] = useState('')
+  const [scores, setScores] = useState<Record<string, string>>(() => Object.fromEntries(
+    (detail?.outcomes ?? []).map(o => [o.learningOutcomeId, String(o.score)])))
+  const chosen = groups.find(g => g.id === id)
+  const types = useRecords<AssessmentType>(readOnly ? '' : base + '/assessment-types')
+  const options = [...types.data, ...createdTypes]
+  const path = chosen ? base + '/offerings/' + encodeURIComponent(chosen.id) + '/assessments' : ''
+  const outcomes = useRecords<Outcome>(!chosen ? '' : tutor
+    ? base + '/tutor/offerings/' + encodeURIComponent(chosen.id) + '/learning-outcomes'
+    : base + '/courses/' + encodeURIComponent(chosen.courseId) + '/learning-outcomes')
+  const entries = Object.entries(scores)
+  const allocated = entries.reduce((total, [, amount]) => total + units(Number(amount)), 0)
+  const remaining = 10000 - (chosen?.assessments ?? []).filter(a => a.id !== item?.id).reduce((sum, a) => sum + units(a.weight), 0)
+  const maxLO = tutor ? 100 : 150
+  const totalMismatch = !!score && units(Number(score)) !== allocated
+  const stale = !!chosen && !outcomes.loading && entries.some(([key]) => !outcomes.data.some(lo => lo.id === key))
+  const title = creating ? 'Create Assessment Type' : readOnly ? 'Assessment Details' : item ? 'Edit Assessment' : 'Add Assessment'
+
+  function select(value: string | null) {
+    if (value !== id) setScores({})
+    setId(value)
+  }
+  function toggle(key: string) {
+    setScores(previous => {
+      const next = { ...previous }
+      if (key in next) delete next[key]
+      else next[key] = ''
+      return next
+    })
+  }
+  async function submit() {
+    if (readOnly) return
+    if (creating) {
+      const response = await write(base + '/assessment-types', 'POST', { name: typeName.trim() })
+      const type: AssessmentType = await response.json()
+      setCreatedTypes(previous => [...previous, type])
+      setTypeId(type.id)
+      setTypeName('')
+      setCreating(false)
+      return
     }
+    if (!chosen || !typeId || !name.trim()) throw new Error('Select a course and type and enter an assessment name.')
+    if (units(Number(weight)) > remaining) throw new Error('Total assessment weight cannot exceed 100%.')
+    if (!entries.length || entries.some(([, v]) => !v.trim())) throw new Error('Select at least one learning outcome and enter each score.')
+    if (totalMismatch) throw new Error('Learning outcome scores must add up to the assessment score.')
+    await write(path + (item ? '/' + encodeURIComponent(item.id) : ''), item ? 'PUT' : 'POST', {
+      name: name.trim(), typeId, weight: Number(weight), score: Number(score),
+      outcomes: entries.map(([learningOutcomeId, value]) => ({ learningOutcomeId, score: Number(value) })),
+    })
+    saved(item ? 'Assessment updated.' : 'Assessment added.', chosen.id)
   }
-  async function save(event: FormEvent) {
-    event.preventDefault(); setError(''); setBusy(true)
-    try {
-      const selected = Object.entries(scores).map(([learningOutcomeId, value]) => ({ learningOutcomeId, score: Number(value) }))
-      if (!selected.length || Object.values(scores).some(value => value.trim() === '')) throw new Error('Enter a score for each selected learning outcome.')
-      await send(`${assessmentsPath}${editingId ? `/${encodeURIComponent(editingId)}` : ''}`, editingId ? 'PUT' : 'POST', { name, typeId, weight: Number(weight), score: Number(score), outcomes: selected })
-      setName(''); setTypeId(''); setWeight(''); setScore(''); setScores({}); setEditingId(undefined); setFormOpen(false); await load()
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to save assessment.') }
-    finally { setBusy(false) }
-  }
-  async function addType(event: FormEvent) {
-    event.preventDefault(); setError(''); setBusy(true)
-    try { await send(`${base}/assessment-types`, 'POST', { name: typeName }); setTypeName(''); setTypeFormOpen(false); await load() }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to create type.') }
-    finally { setBusy(false) }
-  }
-  async function edit(id: string) {
-    setError(''); setBusy(true)
-    try {
-      const response = await fetch(`${assessmentsPath}/${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' })
-      if (!response.ok) throw new Error('Unable to load assessment.')
-      const detail = await response.json() as AssessmentDetail
-      setEditingId(detail.id); setName(detail.name); setTypeId(detail.typeId); setWeight(String(detail.weight)); setScore(String(detail.score))
-      setScores(Object.fromEntries(detail.outcomes.map(outcome => [outcome.learningOutcomeId, String(outcome.score)]))); setFormOpen(true)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load assessment.') }
-    finally { setBusy(false) }
-  }
-  async function remove(id: string) {
-    if (!window.confirm('Delete this assessment? Assessments with student scores cannot be deleted.')) return
-    setError(''); setBusy(true)
-    try { await send(`${assessmentsPath}/${encodeURIComponent(id)}`, 'DELETE'); if (editingId === id) setEditingId(undefined); await load() }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to delete assessment.') }
-    finally { setBusy(false) }
-  }
-  return <Stack spacing={2}>
-    <Typography variant="h6">Assessments</Typography>
-    {error && <Alert severity="error">{error}</Alert>}
-    <TableContainer component={Paper} variant="outlined"><Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Type</TableCell><TableCell>Weight %</TableCell><TableCell>Score</TableCell><TableCell>Action</TableCell></TableRow></TableHead><TableBody>{assessments.map(a => <TableRow key={a.id}><TableCell>{a.assessmentName}</TableCell><TableCell>{a.assessmentTypeName}</TableCell><TableCell>{a.weight}</TableCell><TableCell>{a.score}</TableCell><TableCell><Button onClick={() => setScoreAssessmentId(a.id)}>Scores</Button><Button disabled={busy} onClick={() => edit(a.id)}>Edit</Button><Button disabled={busy} onClick={() => remove(a.id)}>Delete</Button></TableCell></TableRow>)}</TableBody></Table></TableContainer>
-    {scoreAssessmentId && <ScoreSheet key={scoreAssessmentId} collegeId={collegeId} assessmentId={scoreAssessmentId} onClose={() => setScoreAssessmentId(undefined)} />}
-    {!formOpen && <div><Button variant="contained" onClick={() => { setEditingId(undefined); setName(''); setTypeId(''); setWeight(''); setScore(''); setScores({}); setFormOpen(true) }}>Create assessment</Button></div>}
-    {formOpen && <><Typography variant="h6">{editingId ? 'Edit assessment' : 'Create assessment'}</Typography>
-    <Stack component="form" spacing={2} onSubmit={save}>
-      <TextField label="Name" required value={name} onChange={e => setName(e.target.value)} slotProps={{ htmlInput: { maxLength: 50 } }} />
-      <FormControl required><InputLabel id="assessment-type">Type</InputLabel><Select labelId="assessment-type" label="Type" value={typeId} onChange={e => setTypeId(e.target.value)}>{types.map(t => <MenuItem key={t.id} value={t.id}>{t.assessmentTypeName}</MenuItem>)}</Select></FormControl>
-      <TextField label="Weight %" type="number" required value={weight} onChange={e => setWeight(e.target.value)} slotProps={{ htmlInput: { min: 0, max: 100, step: 0.01 } }} />
-      <TextField label="Total score" type="number" required value={score} onChange={e => setScore(e.target.value)} slotProps={{ htmlInput: { min: 0.01, max: 999.99, step: 0.01 } }} />
-      <Typography variant="body2">Learning outcome scores must add up to the total score.</Typography>
-      {outcomes.map(lo => <Stack key={lo.id} direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-        <FormControlLabel control={<Checkbox checked={lo.id in scores} onChange={e => setScores(current => { const next = { ...current }; if (e.target.checked) next[lo.id] = ''; else delete next[lo.id]; return next })} />} label={lo.loName} />
-        {lo.id in scores && <TextField label="Score" type="number" required value={scores[lo.id]} onChange={e => setScores(current => ({ ...current, [lo.id]: e.target.value }))} slotProps={{ htmlInput: { min: 0, max: 999.99, step: 0.01 } }} />}
-      </Stack>)}
-      <Button type="submit" variant="contained" disabled={busy || !typeId || !outcomes.length}>{editingId ? 'Save assessment' : 'Create assessment'}</Button>
-      <Button type="button" disabled={busy} onClick={() => { setFormOpen(false); setEditingId(undefined); setName(''); setTypeId(''); setWeight(''); setScore(''); setScores({}) }}>Cancel</Button>
-    </Stack></>}
-    {!tutorMode && !typeFormOpen && <div><Button variant="outlined" onClick={() => setTypeFormOpen(true)}>Create assessment type</Button></div>}
-    {!tutorMode && typeFormOpen && <Stack component="form" spacing={2} onSubmit={addType}>
-      <TextField label="New assessment type" required value={typeName} onChange={e => setTypeName(e.target.value)} slotProps={{ htmlInput: { maxLength: 50 } }} />
-      <Button type="submit" variant="outlined" disabled={busy}>Create type</Button>
-      <Button type="button" disabled={busy} onClick={() => { setTypeName(''); setTypeFormOpen(false) }}>Cancel</Button>
-    </Stack>}
-    <Button type="button" onClick={onClose}>Close assessments</Button>
-  </Stack>
+  return <CourseDialog key={creating ? 'type' : 'assessment'} wide={!creating} title={title}
+    action={creating ? 'Create type' : readOnly ? '' : item ? 'Update' : 'Add'}
+    disabled={creating ? !typeName.trim() : readOnly || !chosen || stale || outcomes.loading || !outcomes.data.length || !typeId}
+    close={() => creating ? setCreating(false) : close()} submit={submit}>
+    {creating ? <TextInput required label="New assessment type" maxLength={50} value={typeName} onChange={e => setTypeName(e.currentTarget.value)} />
+      : <>
+        {group ? <Paper p="sm" bg="gray.0">
+          <Text size="sm" c="dimmed">Course Information</Text><Text fw={600}>{label(group)}</Text>
+        </Paper> : <>
+          <Select label={tutor ? 'Course Offering' : 'Course'} required searchable clearable placeholder="Select a Course Offering"
+            data={groups.filter(g => g.active && (g.current || allTerms)).map(g => ({ value: g.id, label: label(g) }))}
+            value={id} onChange={select} nothingFoundMessage="No matching course offerings" />
+          <Switch label="Include other trimesters" checked={allTerms} onChange={event => {
+            setAllTerms(event.currentTarget.checked)
+            if (!event.currentTarget.checked && !chosen?.current) select(null)
+          }} />
+        </>}
+        {readOnly && item ? <>
+          <Title order={4}>Assessment Information</Title>
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <Text>{name}</Text><Text>{item.assessmentTypeName}</Text>
+            <Text>Weight {weight}%</Text><Text>Score {score}</Text>
+          </SimpleGrid>
+          {item.hasScores && <Alert color="blue">Student scores have been recorded. This assessment cannot be edited or deleted.</Alert>}
+        </> : <>
+          {types.error && <Alert color="red">{types.error}</Alert>}
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <TextInput label="Assessment Name" required maxLength={50} value={name} onChange={e => setName(e.currentTarget.value)} />
+            <div>
+              <Select label="Assessment Type" required placeholder="Select Type" value={typeId} onChange={setTypeId}
+                data={options.map(type => ({ value: type.id, label: type.assessmentTypeName }))} />
+              {!tutor && <Button type="button" size="compact-sm" variant="subtle" onClick={() => { setTypeName(''); setCreating(true) }}>Create assessment type</Button>}
+            </div>
+            <TextInput label="Weight (%)" type="number" required min="0.01" max="100" step="0.01" placeholder="e.g., 25.50" value={weight}
+              onWheel={e => e.currentTarget.blur()} onChange={e => setWeight(e.currentTarget.value)}
+              error={chosen && units(Number(weight)) > remaining ? 'Only ' + remaining / 100 + '% available.' : undefined} />
+            <TextInput label="Score" required type="number" min="0.01" max="999.99" step="0.01" placeholder="e.g., 100.00" value={score}
+              onWheel={e => e.currentTarget.blur()} onChange={e => setScore(e.currentTarget.value)} />
+          </SimpleGrid>
+        </>}
+        <Group justify="space-between">
+          <Title order={4}>Learning Outcomes</Title>
+          {chosen && <Text size="sm" c={totalMismatch ? 'red' : 'green'}>Allocated {allocated / 100} / {score || 0}</Text>}
+        </Group>
+        {!chosen ? <Text c="dimmed">Select a course offering to load its learning outcomes.</Text>
+          : outcomes.loading ? <Loader /> : outcomes.error || stale ? <Alert color="red">{outcomes.error || 'Learning outcomes have changed. Reload this assessment.'}</Alert>
+          : !outcomes.data.length ? <Alert color="orange">Add learning outcomes to this course before creating an assessment.</Alert>
+          : <Stack gap="xs">
+            {outcomes.data.filter(lo => !readOnly || lo.id in scores).map(lo => <Paper key={lo.id} withBorder p="sm">
+              <Group wrap="nowrap" align="center">
+                {readOnly ? <Text flex={1}>{lo.loName} — {lo.description}</Text>
+                  : <Checkbox flex={1} label={lo.loName} description={lo.description} checked={lo.id in scores} onChange={() => toggle(lo.id)} />}
+                {lo.id in scores && (readOnly ? <Text fw={600}>{scores[lo.id]}</Text>
+                  : <TextInput required w={104} aria-label={lo.loName + ' score'} placeholder="Score" type="number" min="0" max={maxLO} step="0.01"
+                    onWheel={e => e.currentTarget.blur()} value={scores[lo.id]} onChange={e => setScores({ ...scores, [lo.id]: e.currentTarget.value })} />)}
+              </Group>
+            </Paper>)}
+          </Stack>}
+      </>}
+  </CourseDialog>
 }

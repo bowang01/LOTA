@@ -1,70 +1,131 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Alert, Button, FormControl, InputLabel, MenuItem, Select, Stack, TextField, Typography } from './ui'
+import { Alert, Button, Group, Modal, NativeSelect, SimpleGrid, Stack, Text, TextInput } from '@mantine/core'
 
 type QualificationType = { id: string; qualificationTypeName: string }
-export type QualificationToEdit = { id: string; qualificationName: string; qualificationTypeId: string | null; level: number }
-
-async function submit(path: string, method: 'POST' | 'PUT', body: object) {
-  const csrf = await fetch('/api/auth/csrf', { credentials: 'same-origin', cache: 'no-store' })
-  if (!csrf.ok) throw new Error('Unable to obtain a security token.')
-  const { token } = await csrf.json() as { token: string }
-  const response = await fetch(path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token }, body: JSON.stringify(body) })
-  if (!response.ok) {
-    const error = await response.json().catch(() => null) as { message?: string } | null
-    throw new Error(error?.message ?? 'Unable to save qualification.')
-  }
+export type Qualification = {
+  id: string
+  qualificationName: string
+  qualificationTypeId: string | null
+  qualificationType: string | null
+  level: number
+  isActive: boolean
+}
+export type Dialog = { mode: 'add' } | { mode: 'edit' | 'delete'; row: Qualification }
+type Props = {
+  base: string
+  collegeName: string
+  dialog: Dialog
+  onCancel: () => void
+  onSaved: (notice: string) => void
 }
 
-export default function QualificationForm({ collegeId, editing, onCancel, onSaved }: { collegeId: string; editing?: QualificationToEdit; onCancel: () => void; onSaved: () => void }) {
+async function submit(path: string, method: string, body?: object) {
+  const csrf = await fetch('/api/auth/csrf', { cache: 'no-store' })
+  if (!csrf.ok) throw new Error('Unable to obtain a security token.')
+  const { token } = await csrf.json()
+  const response = await fetch(path, {
+    method, headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const result = await response.json().catch(() => null)
+    throw new Error(result?.message ?? 'Unable to complete the operation. Refresh the list and try again.')
+  }
+  return response
+}
+
+export default function QualificationForm({ base, collegeName, dialog, onCancel, onSaved }: Props) {
+  const row = dialog.mode === 'add' ? undefined : dialog.row
+  const deleting = dialog.mode === 'delete'
   const [types, setTypes] = useState<QualificationType[]>([])
-  const [name, setName] = useState(editing?.qualificationName ?? '')
-  const [typeId, setTypeId] = useState(editing?.qualificationTypeId ?? '')
-  const [level, setLevel] = useState(String(editing?.level ?? ''))
+  const [name, setName] = useState(row?.qualificationName ?? '')
+  const [typeId, setTypeId] = useState(row?.qualificationTypeId ?? '')
+  const [level, setLevel] = useState(String(row?.level ?? ''))
   const [typeName, setTypeName] = useState('')
-  const [typeFormOpen, setTypeFormOpen] = useState(false)
-  const [error, setError] = useState(''); const [busy, setBusy] = useState(false)
-  const base = `/api/colleges/${encodeURIComponent(collegeId)}/workspace`
-  async function loadTypes() {
-    const response = await fetch(`${base}/qualification-types`, { credentials: 'same-origin', cache: 'no-store' })
-    if (!response.ok) throw new Error('Unable to load qualification types.')
-    setTypes(await response.json() as QualificationType[])
-  }
+  const [addingType, setAddingType] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(!deleting)
+  const title = deleting ? 'Delete Qualification' : row ? 'Edit Qualification' : 'Add Qualification'
+
   useEffect(() => {
+    if (deleting) return
     const abort = new AbortController()
-    fetch(`${base}/qualification-types`, { credentials: 'same-origin', cache: 'no-store', signal: abort.signal })
-      .then(async response => { if (!response.ok) throw new Error('Unable to load qualification types.'); return await response.json() as QualificationType[] })
-      .then(setTypes).catch(e => { if (!abort.signal.aborted) setError(e.message) })
+    fetch(base + '/qualification-types', { cache: 'no-store', signal: abort.signal })
+      .then(response => {
+        if (!response.ok) throw new Error('Unable to load qualification types.')
+        return response.json()
+      })
+      .then(setTypes)
+      .catch(e => { if (!abort.signal.aborted) setError(e.message) })
+      .finally(() => { if (!abort.signal.aborted) setLoading(false) })
     return () => abort.abort()
-  }, [base])
+  }, [base, deleting])
+
+  function toggleType(open: boolean) {
+    setError('')
+    setTypeName('')
+    setAddingType(open)
+  }
+
   async function save(event: FormEvent) {
-    event.preventDefault(); setError(''); setBusy(true)
+    event.preventDefault()
+    if (busy) return
+    setError('')
+    setBusy(true)
     try {
-      await submit(`${base}/qualifications${editing ? `/${encodeURIComponent(editing.id)}` : ''}`, editing ? 'PUT' : 'POST', { name, typeId, level: Number(level) })
-      setName(''); setTypeId(''); setLevel(''); onSaved()
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to save qualification.') }
-    finally { setBusy(false) }
+      if (addingType) {
+        const response = await submit(base + '/qualification-types', 'POST', { name: typeName.trim() })
+        const created: QualificationType = await response.json()
+        setTypes(current => [...current, created])
+        setTypeId(created.id)
+        toggleType(false)
+        return
+      }
+      const url = base + '/qualifications' + (row ? '/' + encodeURIComponent(row.id) : '')
+      if (deleting) {
+        await submit(url, 'DELETE')
+        onSaved('Qualification deleted.')
+      } else {
+        await submit(url, row ? 'PUT' : 'POST', { name: name.trim(), typeId, level: Number(level) })
+        onSaved(row ? 'Qualification updated.' : 'Qualification added.')
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to save qualification.')
+    } finally { setBusy(false) }
   }
-  async function createType(event: FormEvent) {
-    event.preventDefault(); setError(''); setBusy(true)
-    try { await submit(`${base}/qualification-types`, 'POST', { name: typeName }); setTypeName(''); setTypeFormOpen(false); await loadTypes() }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to create type.') }
-    finally { setBusy(false) }
-  }
-  return <Stack spacing={2}>
-    {error && <Alert severity="error">{error}</Alert>}
-    <Typography variant="h6">{editing ? 'Edit qualification' : 'Create qualification'}</Typography>
-    <Stack component="form" spacing={2} onSubmit={save}>
-      <TextField label="Name" required value={name} onChange={e => setName(e.target.value)} slotProps={{ htmlInput: { maxLength: 50 } }} />
-      <FormControl required><InputLabel id="qualification-type">Type</InputLabel><Select labelId="qualification-type" label="Type" value={typeId} onChange={e => setTypeId(e.target.value)}>{types.map(t => <MenuItem key={t.id} value={t.id}>{t.qualificationTypeName}</MenuItem>)}</Select></FormControl>
-      <TextField label="Level" type="number" required value={level} onChange={e => setLevel(e.target.value)} slotProps={{ htmlInput: { step: 1 } }} />
-      <Button type="submit" variant="contained" disabled={busy || !typeId}>{editing ? 'Save qualification' : 'Create qualification'}</Button>
-      {editing && <Button type="button" disabled={busy} onClick={onCancel}>Cancel editing</Button>}
-    </Stack>
-    {!typeFormOpen && <div><Button type="button" variant="outlined" onClick={() => setTypeFormOpen(true)}>Create qualification type</Button></div>}
-    {typeFormOpen && <Stack component="form" spacing={2} onSubmit={createType}>
-      <TextField label="Type name" required value={typeName} onChange={e => setTypeName(e.target.value)} slotProps={{ htmlInput: { maxLength: 50 } }} />
-      <Button type="submit" variant="outlined" disabled={busy}>Create type</Button>
-      <Button type="button" disabled={busy} onClick={() => { setTypeName(''); setTypeFormOpen(false) }}>Cancel</Button>
-    </Stack>}
-  </Stack>
+
+  return <Modal opened centered size={deleting ? 480 : 800} onClose={() => { if (!busy) onCancel() }}
+    styles={{ header: { background: deleting ? '#dc3545' : '#198754', color: 'white' },
+      title: { fontSize: 20 }, close: { color: 'white' }, body: { paddingTop: 18 } }}
+    title={<><i aria-hidden="true" className={'fas fa-' + (deleting ? 'trash' : row ? 'edit' : 'plus')} /> {title}</>}>
+    <form onSubmit={save}><Stack>
+      {error && <Alert color="red">{error}</Alert>}
+      {deleting ? <Text>Delete <strong>{row?.qualificationName}</strong> from {collegeName}? This cannot be undone.</Text>
+        : addingType ? <TextInput label="Type name" required maxLength={50} value={typeName} onChange={e => setTypeName(e.currentTarget.value)} />
+        : <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <TextInput label="Qualification Name" required maxLength={50} value={name} onChange={e => setName(e.currentTarget.value)} />
+          <div>
+            <NativeSelect label="Qualification Type" required disabled={loading} value={typeId} onChange={e => setTypeId(e.currentTarget.value)}
+              data={[{ value: '', label: loading ? 'Loading types…' : 'Select Type' },
+                ...types.map(t => ({ value: t.id, label: t.qualificationTypeName }))]} />
+            <Button variant="subtle" size="compact-sm" mt={6} type="button" disabled={busy || loading} onClick={() => toggleType(true)}>
+              Create qualification type
+            </Button>
+          </div>
+          <NativeSelect label="Level" required value={level} onChange={e => setLevel(e.currentTarget.value)}
+            data={[{ value: '', label: 'Select Level' },
+              ...Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: 'Level ' + (i + 1) }))]} />
+        </SimpleGrid>}
+      <Group justify="flex-end" mt="md">
+        <Button color="#6c757d" data-autofocus={deleting ? true : undefined} type="button" disabled={busy}
+          onClick={() => addingType ? toggleType(false) : onCancel()}>Cancel</Button>
+        <Button type="submit" color={deleting ? '#dc3545' : '#198754'} loading={busy}
+          disabled={addingType ? !typeName.trim() : !deleting && (loading || !name.trim() || !types.some(t => t.id === typeId) || !level)}
+          leftSection={<i aria-hidden="true" className={deleting ? 'fas fa-trash' : 'fas fa-save'} />}>
+          {deleting ? 'Delete' : addingType ? 'Create type' : row ? 'Update' : 'Add'}
+        </Button>
+      </Group>
+    </Stack></form>
+  </Modal>
 }

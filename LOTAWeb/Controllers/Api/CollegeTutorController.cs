@@ -22,7 +22,7 @@ public sealed class CollegeTutorController(ApplicationDbContext db) : Controller
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
         return Ok(await db.TrimesterCourse.AsNoTracking().Where(o => o.CollegeId == collegeId && o.TutorId == userId && o.IsActive == true
             && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId)
-            .Select(o => new { o.Id, o.CourseId, o.Course.CourseCode, o.Course.CourseName, o.Trimester.AcademicYear, o.Trimester.TrimesterNumber })
+            .Select(o => new { o.Id, o.CourseId, o.TrimesterId, o.Course.CourseCode, o.Course.CourseName, o.Trimester.AcademicYear, o.Trimester.TrimesterNumber })
             .ToListAsync(cancellationToken));
     }
 

@@ -1,15 +1,15 @@
-import { useCallback, useState, type FormEvent } from 'react'
-import { Alert, Button, Drawer, Paper, PasswordInput, Stack, Title } from '@mantine/core'
+import { lazy, Suspense, useCallback, useRef, useState } from 'react'
+import { Alert, Drawer } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import '@fortawesome/fontawesome-free/css/fontawesome.min.css'
 import '@fortawesome/fontawesome-free/css/solid.min.css'
-import AdminWorkspace, { type Module } from './AdminWorkspace'
 import CollegeMemberships, { type College } from './CollegeMemberships'
 import SchoolWorkspace from './SchoolWorkspace'
-import StudentWorkspace from './StudentWorkspace'
-import TutorWorkspace from './TutorWorkspace'
 import Dashboard from './Dashboard'
-import OfferingWorkspace from './OfferingWorkspace'
+import ChangePassword from './ChangePassword'
+const StudentWorkspace = lazy(() => import('./StudentWorkspace'))
+const OfferingWorkspace = lazy(() => import('./OfferingWorkspace'))
+const LOScores = lazy(() => import('./LOScores'))
 
 type Props = {
   name: string
@@ -17,49 +17,25 @@ type Props = {
   busy: boolean
   error: string
   logout: () => void
+  hasPassword: boolean
   changePassword: (current: string, next: string) => Promise<void>
 }
 
-function PasswordForm({ save }: { save: Props['changePassword'] }) {
-  const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
-  const [busy, setBusy] = useState(false)
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const data = new FormData(form)
-    setSaved(false)
-    if (data.get('next') !== data.get('confirm')) return setError('Passwords do not match.')
-    setBusy(true)
-    setError('')
-    try {
-      await save(String(data.get('current')), String(data.get('next')))
-      form.reset()
-      setSaved(true)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to change password.')
-    } finally { setBusy(false) }
-  }
-  return <Paper p="lg" maw={520} shadow="sm">
-    <form onSubmit={submit}><Stack>
-      <Title order={2}>Change Password</Title>
-      <PasswordInput label="Current password" name="current" autoComplete="current-password" required />
-      <PasswordInput label="New password" name="next" autoComplete="new-password" required />
-      <PasswordInput label="Confirm new password" name="confirm" autoComplete="new-password" required />
-      {error && <Alert color="red">{error}</Alert>}
-      {saved && <Alert>Password changed successfully.</Alert>}
-      <Button type="submit" loading={busy}>Update password</Button>
-    </Stack></form>
-  </Paper>
-}
-
+const MemberRoster = lazy(() => import('./MemberRoster'))
+const Qualifications = lazy(() => import('./Qualifications'))
+const AssessmentManager = lazy(() => import('./AssessmentManager'))
+const linkedPages = ['change-password', 'trimesters', 'qualifications', 'tutors', 'students', 'courses', 'offerings', 'tutor-courses', 'assessments', 'tutor-assessments', 'scores', 'tutor-scores', 'results', 'tutor-results', 'student-results']
+const Trimesters = lazy(() => import('./Trimesters'))
 const roles = ['Admin', 'Tutor', 'Student']
-const modules: Module[] = ['courses','students','tutors','trimesters','qualifications','offerings']
+const Courses = lazy(() => import('./Courses'))
 
-export default function Portal({ name, superAdmin, busy, error, logout, changePassword }: Props) {
+export default function Portal({ name, superAdmin, busy, error, logout, hasPassword, changePassword }: Props) {
+  const initial = useRef(true)
   const [college, setCollege] = useState<College>()
   const [role, setRole] = useState(superAdmin ? 'SuperAdmin' : '')
-  const [section, setSection] = useState('dashboard')
+  const [section, setSection] = useState(location.pathname === '/change-password' ? 'change-password' : 'dashboard')
+  const [previous, setPrevious] = useState({ section: 'dashboard', url: '/' })
+  const [courseVisit, setCourseVisit] = useState(0)
   const [open, setOpen] = useState(false)
   const [programs, setPrograms] = useState(true)
   const [courses, setCourses] = useState(true)
@@ -68,21 +44,38 @@ export default function Portal({ name, superAdmin, busy, error, logout, changePa
   const admin = role === 'Admin', tutor = role === 'Tutor'
   const available = roles.filter(r => college?.roles.includes(r))
   const navigate = useCallback((id: string) => {
+    if (linkedPages.includes(id)) {
+      if (location.pathname !== '/' + id) history.replaceState(null, '', '/' + id)
+      if (id === 'trimesters' || id === 'qualifications') setPrograms(true)
+    } else if (linkedPages.includes(location.pathname.slice(1))) {
+      history.replaceState(null, '', '/')
+    }
     setSection(id)
-    if (['trimesters','qualifications'].includes(id)) setPrograms(true)
     if (['courses','offerings'].includes(id)) setCourses(true)
     setOpen(false)
     window.scrollTo(0, 0)
   }, [])
   const selectCollege = useCallback((next?: College) => {
     setCollege(next)
-    setRole(roles.find(r => next?.roles.includes(r)) ?? '')
-    navigate('dashboard')
+    const page = location.pathname.slice(1)
+    const targetRole = page.startsWith('tutor-') ? 'Tutor' : page === 'student-results' ? 'Student' : 'Admin'
+    const deepLink = initial.current && linkedPages.includes(page) && next?.roles.includes(targetRole)
+    setRole(deepLink ? targetRole : roles.find(r => next?.roles.includes(r)) ?? '')
+    initial.current = false
+    if (page === 'change-password') setPrevious({ section: 'dashboard', url: '/' })
+    navigate(page === 'change-password' || deepLink ? page : 'dashboard')
   }, [navigate])
 
   function item(id: string, label: string, icon: string, color: string) {
     return <button className={section === id ? 'nav-item active' : 'nav-item'}
-      aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}>
+      aria-current={section === id ? 'page' : undefined} onClick={() => {
+        if (id === 'change-password' && section !== id) setPrevious({ section, url: location.pathname + location.search })
+        if (section === id && ['courses', 'tutor-courses', 'offerings'].includes(id)) {
+          history.replaceState(null, '', '/' + id)
+          setCourseVisit(n => n + 1)
+        }
+        navigate(id)
+      }}>
       <i className={'fas fa-' + icon} style={{ color }} aria-hidden="true" />{label}
     </button>
   }
@@ -112,16 +105,16 @@ export default function Portal({ name, superAdmin, busy, error, logout, changePa
         {item('offerings','Course Offerings','chalkboard-teacher','#5dd9c1')}
       </div>
     </>}
-    {tutor && <>{divider}{item('tutor','Manage Courses','book','#20c997')}</>}
+    {tutor && <>{divider}{item('tutor-courses','Manage Courses','book','#20c997')}</>}
     {(admin || tutor) && <>
       {divider}
-      {item('assessments','Manage Assessments','file-alt','#dc3545')}
-      {item('scores','LO Scores',admin ? 'list' : 'chart-bar','#6610f2')}
-      {item('results','LO Results','chart-line','#d63384')}
+      {item(tutor ? 'tutor-assessments' : 'assessments','Manage Assessments','file-alt','#dc3545')}
+      {item(tutor ? 'tutor-scores' : 'scores','LO Scores',admin ? 'list' : 'chart-bar','#6610f2')}
+      {item(tutor ? 'tutor-results' : 'results','LO Results','chart-line','#d63384')}
     </>}
-    {role === 'Student' && <>{divider}{item('student','LO Results','chart-line','#d63384')}</>}
+    {role === 'Student' && <>{divider}{item('student-results','LO Results','chart-line','#d63384')}</>}
     {divider}
-    {item('password','Change Password','shield-alt','#198754')}
+    {item('change-password','Change Password','shield-alt','#198754')}
   </nav>
 
   return <div className="portal">
@@ -145,17 +138,28 @@ export default function Portal({ name, superAdmin, busy, error, logout, changePa
       : <aside className="portal-sidebar">{menu}</aside>}
     <main className="portal-main" key={[college?.id, role, section].join('/')}>
       {error && <Alert color="red">{error}</Alert>}
-      {section === 'password' && <PasswordForm save={changePassword} />}
+      {section === 'change-password' && <ChangePassword save={changePassword} hasPassword={hasPassword} onExit={() => {
+        history.replaceState(null, '', previous.url)
+        navigate(previous.section)
+      }} />}
       {section === 'dashboard' && superAdmin && <SchoolWorkspace />}
       {section === 'dashboard' && college && !role && <Alert>No workspace role assigned. Please contact an administrator.</Alert>}
       {college && role && <>
         {section === 'dashboard' && <Dashboard college={{ ...college, roles: [role] }} userName={name}
           today={today} onNavigate={navigate} />}
-        {admin && modules.includes(section as Module) && <AdminWorkspace collegeId={college.id} initialModule={section as Module} />}
-        {tutor && section === 'tutor' && <TutorWorkspace collegeId={college.id} />}
-        {role === 'Student' && section === 'student' && <StudentWorkspace collegeId={college.id} />}
-        {(admin || tutor) && (section === 'assessments' || section === 'scores' || section === 'results') &&
-          <OfferingWorkspace collegeId={college.id} tutor={tutor} section={section} />}
+        {admin && (section === 'students' || section === 'tutors') && <Suspense fallback="Loading list…"><MemberRoster role={section === 'students' ? 'Student' : 'Tutor'} collegeId={college.id} collegeName={college.name} /></Suspense>}
+        {admin && section === 'qualifications' && <Suspense fallback="Loading qualifications…"><Qualifications collegeId={college.id} collegeName={college.name} /></Suspense>}
+        {admin && section === 'trimesters' && <Suspense fallback="Loading trimesters…"><Trimesters collegeId={college.id} collegeName={college.name} /></Suspense>}
+        {((admin && (section === 'courses' || section === 'offerings')) || (tutor && section === 'tutor-courses')) &&
+          <Suspense fallback="Loading courses…"><Courses key={courseVisit} collegeId={college.id} tutor={tutor} offerings={section === 'offerings'} /></Suspense>}
+        {role === 'Student' && section === 'student-results' &&
+          <Suspense fallback="Loading results…"><StudentWorkspace collegeId={college.id} /></Suspense>}
+        {((admin && section === 'assessments') || (tutor && section === 'tutor-assessments')) &&
+          <Suspense fallback="Loading assessments…"><AssessmentManager collegeId={college.id} tutor={tutor} /></Suspense>}
+        {((admin && section === 'scores') || (tutor && section === 'tutor-scores')) &&
+          <Suspense fallback="Loading scores…"><LOScores collegeId={college.id} tutor={tutor} /></Suspense>}
+        {((admin && section === 'results') || (tutor && section === 'tutor-results')) &&
+          <Suspense fallback="Loading results…"><OfferingWorkspace collegeId={college.id} tutor={tutor} /></Suspense>}
       </>}
     </main>
   </div>

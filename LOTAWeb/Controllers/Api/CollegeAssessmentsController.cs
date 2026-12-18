@@ -20,9 +20,46 @@ namespace LOTAWeb.Controllers.Api;
 [CollegeAuthorize(Roles.Role_Admin, Roles.Role_Tutor)]
 public sealed class CollegeAssessmentsController(ApplicationDbContext db, CollegeAccessService access) : ControllerBase
 {
+    [HttpGet("assessments/management")]
+    public async Task<IActionResult> Management(Guid collegeId, CancellationToken ct,
+        [FromQuery] bool tutor = false, [FromQuery] string? offeringId = null)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
+        var membership = await access.GetAccessAsync(userId, collegeId, ct);
+        if (membership == null) return Forbid();
+        var assignedOnly = tutor || !membership.Roles.Contains(Roles.Role_Admin);
+        if (assignedOnly && !membership.Roles.Contains(Roles.Role_Tutor)) return Forbid();
+        var offerings = db.TrimesterCourse.AsNoTracking().Where(o => o.CollegeId == collegeId
+            && o.Trimester.CollegeId == collegeId && o.Course.CollegeId == collegeId);
+        if (assignedOnly) offerings = offerings.Where(o => o.TutorId == userId && o.IsActive == true);
+        if (offeringId != null) offerings = offerings.Where(o => o.Id == offeringId);
+        var latest = await db.Trimester.AsNoTracking().Where(t => t.CollegeId == collegeId && t.IsActive)
+            .OrderByDescending(t => t.AcademicYear).ThenByDescending(t => t.TrimesterNumber).Select(t => t.Id).FirstOrDefaultAsync(ct);
+        var groups = await offerings.OrderBy(o => o.Course.CourseName).ThenBy(o => o.Course.CourseCode)
+            .ThenByDescending(o => o.Trimester.AcademicYear).ThenByDescending(o => o.Trimester.TrimesterNumber)
+            .Select(o => new
+            {
+                o.Id, o.CourseId, o.Course.CourseCode, o.Course.CourseName, o.Trimester.AcademicYear, o.Trimester.TrimesterNumber,
+                Current = o.TrimesterId == latest, Active = o.IsActive == true,
+                Assessments = o.Assessments.Where(a => a.CollegeId == collegeId && a.TrimesterId == o.TrimesterId
+                    && a.AssessmentType.CollegeId == collegeId)
+                    .OrderBy(a => a.CreatedDate).ThenBy(a => a.Id)
+                    .Select(a => new
+                    {
+                        a.Id, a.AssessmentName, a.AssessmentType.AssessmentTypeName, a.Weight, a.Score,
+                        HasScores = db.StudentAssessmentScore.Any(s => s.CollegeId == collegeId && s.AssessmentId == a.Id)
+                            || db.StudentLOScore.Any(s => s.CollegeId == collegeId && s.AssessmentLearningOutcome.CollegeId == collegeId
+                                && s.AssessmentLearningOutcome.AssessmentId == a.Id)
+                    }).ToList()
+            }).ToListAsync(ct);
+        return Ok(groups);
+    }
+
     [HttpGet("assessment-types")]
     public async Task<IActionResult> Types(Guid collegeId, CancellationToken cancellationToken) => Ok(await db.AssessmentType.AsNoTracking()
-        .Where(t => t.CollegeId == collegeId).Select(t => new { t.Id, t.AssessmentTypeName }).ToListAsync(cancellationToken));
+        .Where(t => t.CollegeId == collegeId).OrderBy(t => t.AssessmentTypeName)
+        .Select(t => new { t.Id, t.AssessmentTypeName }).ToListAsync(cancellationToken));
 
     [HttpPost("assessment-types")]
     [ValidateAntiForgeryToken]
@@ -43,9 +80,9 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
     public async Task<IActionResult> List(Guid collegeId, string offeringId, CancellationToken cancellationToken)
     {
         var offering = await db.TrimesterCourse.AsNoTracking().Where(o => o.Id == offeringId && o.CollegeId == collegeId && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId)
-            .Select(o => new { o.TutorId }).SingleOrDefaultAsync(cancellationToken);
-        if (offering is null || !await CanManage(collegeId, offering.TutorId, cancellationToken)) return NotFound();
-        return Ok(await db.Assessment.AsNoTracking().Where(a => a.CollegeId == collegeId && a.CourseOfferingId == offeringId && a.AssessmentType.CollegeId == collegeId)
+            .Select(o => new { o.TutorId, o.TrimesterId, o.IsActive }).SingleOrDefaultAsync(cancellationToken);
+        if (offering is null || !await CanManage(collegeId, offering.TutorId, offering.IsActive == true, cancellationToken)) return NotFound();
+        return Ok(await db.Assessment.AsNoTracking().Where(a => a.CollegeId == collegeId && a.CourseOfferingId == offeringId && a.TrimesterId == offering.TrimesterId && a.AssessmentType.CollegeId == collegeId)
             .Select(a => new { a.Id, a.AssessmentName, a.Weight, a.Score, a.IsActive, a.AssessmentType.AssessmentTypeName })
             .ToListAsync(cancellationToken));
     }
@@ -55,11 +92,13 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
     public async Task<IActionResult> Create(Guid collegeId, string offeringId, CollegeAssessmentRequest request, CancellationToken cancellationToken)
     {
         if (!ValidRequest(request))
-            return BadRequest(new { message = "Select distinct learning outcomes whose scores add up to the assessment score." });
+            return BadRequest(new { message = "Use a weight above 0 and up to 100%, and distinct learning outcomes with scores up to 150 that add up to the assessment score." });
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var offering = await db.TrimesterCourse.AsNoTracking().SingleOrDefaultAsync(o => o.Id == offeringId && o.CollegeId == collegeId && o.IsActive == true
             && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId, cancellationToken);
-        if (offering is null || !await CanManage(collegeId, offering.TutorId, cancellationToken)) return NotFound();
+        if (offering is null || !await CanManage(collegeId, offering.TutorId, offering.IsActive == true, cancellationToken)) return NotFound();
+        if (!await WithinOutcomeLimit(collegeId, request, cancellationToken))
+            return BadRequest(new { message = "A tutor can allocate up to 100 points per learning outcome." });
         if (!await db.AssessmentType.AnyAsync(t => t.Id == request.TypeId && t.CollegeId == collegeId, cancellationToken))
             return BadRequest(new { message = "Select an assessment type in this college." });
         var ids = request.Outcomes.Select(o => o.LearningOutcomeId).ToArray();
@@ -85,9 +124,9 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
     public async Task<IActionResult> Detail(Guid collegeId, string offeringId, string assessmentId, CancellationToken cancellationToken)
     {
         var offering = await db.TrimesterCourse.AsNoTracking().Where(o => o.Id == offeringId && o.CollegeId == collegeId && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId)
-            .Select(o => new { o.TutorId, o.CourseId }).SingleOrDefaultAsync(cancellationToken);
-        if (offering is null || !await CanManage(collegeId, offering.TutorId, cancellationToken)) return NotFound();
-        var assessment = await db.Assessment.AsNoTracking().Where(a => a.Id == assessmentId && a.CollegeId == collegeId && a.CourseOfferingId == offeringId && a.AssessmentType.CollegeId == collegeId)
+            .Select(o => new { o.TutorId, o.CourseId, o.TrimesterId, o.IsActive }).SingleOrDefaultAsync(cancellationToken);
+        if (offering is null || !await CanManage(collegeId, offering.TutorId, offering.IsActive == true, cancellationToken)) return NotFound();
+        var assessment = await db.Assessment.AsNoTracking().Where(a => a.Id == assessmentId && a.CollegeId == collegeId && a.CourseOfferingId == offeringId && a.TrimesterId == offering.TrimesterId && a.AssessmentType.CollegeId == collegeId)
             .Select(a => new { a.Id, Name = a.AssessmentName, TypeId = a.AssessmentTypeId, a.Weight, a.Score }).SingleOrDefaultAsync(cancellationToken);
         if (assessment is null) return NotFound();
         var outcomes = await db.AssessmentLearningOutcome.AsNoTracking().Where(m => m.CollegeId == collegeId && m.AssessmentId == assessmentId
@@ -102,16 +141,18 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Update(Guid collegeId, string offeringId, string assessmentId, CollegeAssessmentRequest request, CancellationToken cancellationToken)
     {
-        if (!ValidRequest(request)) return BadRequest(new { message = "Select distinct learning outcomes whose scores add up to the assessment score." });
+        if (!ValidRequest(request)) return BadRequest(new { message = "Use a weight above 0 and up to 100%, and distinct learning outcomes with scores up to 150 that add up to the assessment score." });
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var offering = await db.TrimesterCourse.AsNoTracking().SingleOrDefaultAsync(o => o.Id == offeringId && o.CollegeId == collegeId && o.IsActive == true
             && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId, cancellationToken);
-        if (offering is null || !await CanManage(collegeId, offering.TutorId, cancellationToken)) return NotFound();
-        var assessment = await db.Assessment.SingleOrDefaultAsync(a => a.Id == assessmentId && a.CollegeId == collegeId && a.CourseOfferingId == offeringId, cancellationToken);
+        if (offering is null || !await CanManage(collegeId, offering.TutorId, offering.IsActive == true, cancellationToken)) return NotFound();
+        var assessment = await db.Assessment.SingleOrDefaultAsync(a => a.Id == assessmentId && a.CollegeId == collegeId && a.CourseOfferingId == offeringId && a.TrimesterId == offering.TrimesterId && a.AssessmentType.CollegeId == collegeId, cancellationToken);
         if (assessment is null) return NotFound();
         if (await db.StudentAssessmentScore.AnyAsync(s => s.AssessmentId == assessmentId, cancellationToken)
             || await db.StudentLOScore.AnyAsync(s => s.AssessmentLearningOutcome.AssessmentId == assessmentId, cancellationToken))
             return Conflict(new { message = "Assessment cannot be edited after student scores exist." });
+        if (!await WithinOutcomeLimit(collegeId, request, cancellationToken))
+            return BadRequest(new { message = "A tutor can allocate up to 100 points per learning outcome." });
         if (!await db.AssessmentType.AnyAsync(t => t.Id == request.TypeId && t.CollegeId == collegeId, cancellationToken))
             return BadRequest(new { message = "Select an assessment type in this college." });
         var ids = request.Outcomes.Select(o => o.LearningOutcomeId).ToArray();
@@ -142,9 +183,9 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var offering = await db.TrimesterCourse.AsNoTracking().Where(o => o.Id == offeringId && o.CollegeId == collegeId && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId)
-            .Select(o => new { o.TutorId }).SingleOrDefaultAsync(cancellationToken);
-        if (offering is null || !await CanManage(collegeId, offering.TutorId, cancellationToken)) return NotFound();
-        var assessment = await db.Assessment.SingleOrDefaultAsync(a => a.Id == assessmentId && a.CollegeId == collegeId && a.CourseOfferingId == offeringId, cancellationToken);
+            .Select(o => new { o.TutorId, o.TrimesterId, o.IsActive }).SingleOrDefaultAsync(cancellationToken);
+        if (offering is null || !await CanManage(collegeId, offering.TutorId, offering.IsActive == true, cancellationToken)) return NotFound();
+        var assessment = await db.Assessment.SingleOrDefaultAsync(a => a.Id == assessmentId && a.CollegeId == collegeId && a.CourseOfferingId == offeringId && a.TrimesterId == offering.TrimesterId && a.AssessmentType.CollegeId == collegeId, cancellationToken);
         if (assessment is null) return NotFound();
         if (await db.StudentAssessmentScore.AnyAsync(s => s.AssessmentId == assessmentId, cancellationToken)
             || await db.StudentLOScore.AnyAsync(s => s.AssessmentLearningOutcome.AssessmentId == assessmentId, cancellationToken))
@@ -158,26 +199,33 @@ public sealed class CollegeAssessmentsController(ApplicationDbContext db, Colleg
         return NoContent();
     }
 
+    private async Task<bool> WithinOutcomeLimit(Guid collegeId, CollegeAssessmentRequest request, CancellationToken ct)
+    {
+        if (request.Outcomes.All(o => o.Score <= 100m)) return true;
+        var membership = await access.GetAccessAsync(User.FindFirstValue(ClaimTypes.NameIdentifier)!, collegeId, ct);
+        return membership?.Roles.Contains(Roles.Role_Admin) == true;
+    }
+
     private static bool ValidRequest(CollegeAssessmentRequest request) => !string.IsNullOrWhiteSpace(request.Name)
-        && request.Weight >= 0 && request.Weight <= 100 && request.Score > 0 && request.Score <= 999.99m
+        && request.Weight > 0 && request.Weight <= 100 && request.Score > 0 && request.Score <= 999.99m
         && decimal.Round(request.Weight, 2) == request.Weight && decimal.Round(request.Score, 2) == request.Score
         && request.Outcomes is { Count: > 0 }
-        && request.Outcomes.All(o => o is not null && !string.IsNullOrWhiteSpace(o.LearningOutcomeId) && o.Score >= 0 && o.Score <= 999.99m && decimal.Round(o.Score, 2) == o.Score)
+        && request.Outcomes.All(o => o is not null && !string.IsNullOrWhiteSpace(o.LearningOutcomeId) && o.Score >= 0 && o.Score <= 150m && decimal.Round(o.Score, 2) == o.Score)
         && request.Outcomes.Select(o => o.LearningOutcomeId).Distinct(StringComparer.Ordinal).Count() == request.Outcomes.Count
         && request.Outcomes.Sum(o => o.Score) == request.Score;
 
-    private async Task<bool> CanManage(Guid collegeId, string? tutorId, CancellationToken cancellationToken)
+    private async Task<bool> CanManage(Guid collegeId, string? tutorId, bool active, CancellationToken cancellationToken)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(userId)) return false;
         var membership = await access.GetAccessAsync(userId, collegeId, cancellationToken);
         return membership?.Roles.Contains(Roles.Role_Admin, StringComparer.Ordinal) == true
-            || (membership?.Roles.Contains(Roles.Role_Tutor, StringComparer.Ordinal) == true && userId == tutorId);
+            || (active && membership?.Roles.Contains(Roles.Role_Tutor, StringComparer.Ordinal) == true && userId == tutorId);
     }
 }
 
 public sealed record AssessmentTypeRequest([Required, MaxLength(50)] string Name);
 public sealed record AssessmentOutcomeRequest([Required] string LearningOutcomeId, [property: JsonRequired] decimal Score);
 public sealed record CollegeAssessmentRequest([Required, MaxLength(50)] string Name, [Required] string TypeId,
-    [Range(typeof(decimal), "0", "100")] [property: JsonRequired] decimal Weight, [Range(typeof(decimal), "0.01", "999.99")] [property: JsonRequired] decimal Score,
+    [Range(typeof(decimal), "0.01", "100")] [property: JsonRequired] decimal Weight, [Range(typeof(decimal), "0.01", "999.99")] [property: JsonRequired] decimal Score,
     [Required] List<AssessmentOutcomeRequest> Outcomes);

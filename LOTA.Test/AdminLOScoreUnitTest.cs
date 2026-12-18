@@ -9,6 +9,8 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using System.Security.Claims;
+using LOTA.Utility;
 
 namespace LOTA.Test
 {
@@ -31,6 +33,10 @@ namespace LOTA.Test
             _mockUnitOfWork.Setup(u => u.studentLOScoreRepository).Returns(Mock.Of<IStudentLOScoreRepository>());
             _mockUnitOfWork.Setup(u => u.studentRepository).Returns(Mock.Of<IStudentRepository>());
 
+            _httpContextAccessor = Mock.Of<IHttpContextAccessor>(a => a.HttpContext == new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, Roles.Role_Admin) }, "test"))
+            });
             _service = new LOScoreService(_mockUnitOfWork.Object, _httpContextAccessor);
         }
 
@@ -144,6 +150,10 @@ namespace LOTA.Test
             await _service.BatchSaveStudentLOScoresAsync("s1", "a1", loScores);
 
             // Assert
+            _mockUnitOfWork.Verify(u => u.studentScoreRepository.AddAsync(It.Is<StudentAssessmentScore>(s =>
+                s.StudentId == "s1" && s.AssessmentId == "a1" && s.TotalScore == 5)), Times.Once);
+            _mockUnitOfWork.Verify(u => u.studentLOScoreRepository.AddAsync(It.Is<StudentLOScore>(s =>
+                s.AssessmentLearningOutcomeId == "lo1" && s.Score == 5)), Times.Once);
             _mockUnitOfWork.Verify(u => u.SaveAsync(), Times.Once);
         }
     }

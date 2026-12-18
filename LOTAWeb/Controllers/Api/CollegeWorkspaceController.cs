@@ -17,15 +17,11 @@ namespace LOTAWeb.Controllers.Api;
 [TypeFilter(typeof(RequireCompletedPasswordChangeFilter))]
 [TypeFilter(typeof(UniqueConstraintExceptionFilter))]
 [CollegeAuthorize(Roles.Role_Admin)]
-public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserManager<ApplicationUser> users) : ControllerBase
+public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, UserManager<ApplicationUser> users) : ControllerBase
 {
     [HttpGet("courses")]
-    public async Task<IActionResult> Courses(Guid collegeId, CancellationToken cancellationToken) => Ok(await db.Course.AsNoTracking()
-        .Where(c => c.CollegeId == collegeId)
-        .Select(c => new { c.Id, c.CourseCode, c.CourseName, c.Description, c.IsActive,
-            QualificationId = c.Qualification != null && c.Qualification.CollegeId == collegeId ? c.QualificationId : null,
-            QualificationName = c.Qualification != null && c.Qualification.CollegeId == collegeId ? c.Qualification.QualificationName : null })
-        .ToListAsync(cancellationToken));
+    public async Task<IActionResult> Courses(Guid collegeId, CancellationToken cancellationToken)
+        => Ok(await CourseCatalog.List(db.Course, collegeId, cancellationToken));
 
     [HttpPost("courses")]
     [ValidateAntiForgeryToken]
@@ -40,6 +36,11 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
             Description = request.Description?.Trim() ?? string.Empty, QualificationId = request.QualificationId,
             IsActive = true, CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
         };
+        if (request.Outcomes != null)
+        {
+            var error = await CourseCatalog.SetOutcomes(db, collegeId, course.Id, request.Outcomes, cancellationToken);
+            if (error != null) return BadRequest(new { message = error });
+        }
         db.Course.Add(course);
         await db.SaveChangesAsync(cancellationToken);
         return StatusCode(StatusCodes.Status201Created, new { course.Id });
@@ -49,16 +50,23 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> UpdateCourse(Guid collegeId, string courseId, CollegeCourseRequest request, CancellationToken cancellationToken)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var course = await db.Course.SingleOrDefaultAsync(c => c.Id == courseId && c.CollegeId == collegeId, cancellationToken);
         if (course is null) return NotFound();
         var validation = await ValidateCourse(collegeId, request, courseId, cancellationToken);
         if (validation is not null) return validation;
+        if (request.Outcomes != null)
+        {
+            var error = await CourseCatalog.SetOutcomes(db, collegeId, course.Id, request.Outcomes, cancellationToken);
+            if (error != null) return Conflict(new { message = error });
+        }
         course.CourseName = request.Name.Trim();
         course.CourseCode = request.Code.Trim();
         course.Description = request.Description?.Trim() ?? string.Empty;
         course.QualificationId = request.QualificationId;
         course.UpdatedDate = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return NoContent();
     }
 
@@ -76,7 +84,7 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
 
     [HttpGet("qualifications")]
     public async Task<IActionResult> Qualifications(Guid collegeId, CancellationToken cancellationToken) => Ok(await db.Qualification.AsNoTracking()
-        .Where(q => q.CollegeId == collegeId)
+        .Where(q => q.CollegeId == collegeId).OrderBy(q => q.QualificationName)
         .Select(q => new { q.Id, q.QualificationName, q.Level, q.IsActive,
             QualificationTypeId = q.QualificationType != null && q.QualificationType.CollegeId == collegeId ? q.QualificationTypeId : null,
             QualificationType = q.QualificationType != null && q.QualificationType.CollegeId == collegeId ? q.QualificationType.QualificationTypeName : null })
@@ -84,7 +92,8 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
 
     [HttpGet("qualification-types")]
     public async Task<IActionResult> QualificationTypes(Guid collegeId, CancellationToken cancellationToken) => Ok(await db.QualificationType.AsNoTracking()
-        .Where(t => t.CollegeId == collegeId).Select(t => new { t.Id, t.QualificationTypeName }).ToListAsync(cancellationToken));
+        .Where(t => t.CollegeId == collegeId).OrderBy(t => t.QualificationTypeName)
+        .Select(t => new { t.Id, t.QualificationTypeName }).ToListAsync(cancellationToken));
 
     [HttpPost("qualification-types")]
     [ValidateAntiForgeryToken]
@@ -130,8 +139,24 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
         return NoContent();
     }
 
+    [HttpDelete("qualifications/{qualificationId}")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeleteQualification(Guid collegeId, string qualificationId, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var qualification = await db.Qualification.SingleOrDefaultAsync(q => q.CollegeId == collegeId && q.Id == qualificationId, ct);
+        if (qualification is null) return NotFound();
+        if (await db.Course.AnyAsync(c => c.CollegeId == collegeId && c.QualificationId == qualificationId, ct))
+            return Conflict(new { message = "This qualification has associated courses. Reassign them before deleting it." });
+        db.Qualification.Remove(qualification);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return NoContent();
+    }
+
     private async Task<IActionResult?> ValidateQualification(Guid collegeId, CollegeQualificationRequest request, string? exceptId, CancellationToken cancellationToken)
     {
+        if (request.Level is < 1 or > 10) return BadRequest(new { message = "Select a level from 1 to 10." });
         if (string.IsNullOrWhiteSpace(request.Name)) return BadRequest(new { message = "Qualification name is required." });
         if (!await db.QualificationType.AnyAsync(t => t.Id == request.TypeId && t.CollegeId == collegeId, cancellationToken))
             return BadRequest(new { message = "Select a qualification type in this college." });
@@ -142,9 +167,61 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
     }
 
     [HttpGet("trimesters")]
-    public async Task<IActionResult> Trimesters(Guid collegeId, CancellationToken cancellationToken) => Ok(await db.Trimester.AsNoTracking()
-        .Where(t => t.CollegeId == collegeId && t.IsActive)
-        .Select(t => new { t.Id, t.AcademicYear, t.TrimesterNumber, t.IsActive }).ToListAsync(cancellationToken));
+    public async Task<IActionResult> Trimesters(Guid collegeId, CancellationToken cancellationToken, [FromQuery] int? academicYear = null)
+    {
+        var query = db.Trimester.AsNoTracking().Where(t => t.CollegeId == collegeId);
+        query = academicYear.HasValue ? query.Where(t => t.AcademicYear == academicYear) : query.Where(t => t.IsActive);
+        return Ok(await query.OrderByDescending(t => t.AcademicYear).ThenByDescending(t => t.TrimesterNumber)
+            .Select(t => new { t.Id, t.AcademicYear, t.TrimesterNumber, t.IsActive, t.CreatedDate }).ToListAsync(cancellationToken));
+    }
+
+    [HttpPost("trimesters/delete")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeleteTrimesters(Guid collegeId, DeleteTrimestersRequest request, CancellationToken ct)
+    {
+        var ids = request.Ids.Distinct().ToArray();
+        if (ids.Length == 0 || ids.Any(string.IsNullOrWhiteSpace)) return BadRequest();
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var terms = db.Trimester.Where(t => t.CollegeId == collegeId && ids.Contains(t.Id));
+        if (await terms.CountAsync(ct) != ids.Length) return NotFound();
+
+        var offerings = db.TrimesterCourse.Where(o => ids.Contains(o.TrimesterId));
+        var error = await DeleteOfferingData(collegeId, offerings, ids, ct);
+        if (error != null) return error;
+        await terms.ExecuteDeleteAsync(ct);
+        await transaction.CommitAsync(ct);
+        return NoContent();
+    }
+
+    // Called inside a serializable transaction. Check implicit FK cascades before deleting.
+    private async Task<IActionResult?> DeleteOfferingData(Guid collegeId, IQueryable<TrimesterCourse> offerings, string[] ids, CancellationToken ct)
+    {
+        var offeringIds = offerings.Select(o => o.Id);
+        var assessments = db.Assessment.Where(a => ids.Contains(a.TrimesterId) || offeringIds.Contains(a.CourseOfferingId));
+        var enrolments = db.StudentCourse.Where(e => ids.Contains(e.TrimesterId) || offeringIds.Contains(e.CourseOfferingId));
+        var assessmentIds = assessments.Select(a => a.Id);
+        var mappings = db.AssessmentLearningOutcome.Where(m => assessmentIds.Contains(m.AssessmentId));
+        var scores = db.StudentAssessmentScore.Where(s => assessmentIds.Contains(s.AssessmentId));
+        var scoreIds = scores.Select(s => s.Id);
+        var mappingIds = mappings.Select(m => m.Id);
+        var results = db.StudentLOScore.Where(r => scoreIds.Contains(r.StudentAssessmentScoreId) || mappingIds.Contains(r.AssessmentLearningOutcomeId));
+        if (await offerings.AnyAsync(o => o.CollegeId != collegeId || o.Course.CollegeId != collegeId, ct)
+            || await assessments.AnyAsync(a => a.CollegeId != collegeId || a.TrimesterCourse == null || a.TrimesterCourse.TrimesterId != a.TrimesterId, ct)
+            || await enrolments.AnyAsync(e => e.CollegeId != collegeId || e.TrimesterCourse.TrimesterId != e.TrimesterId, ct)
+            || await mappings.AnyAsync(m => m.CollegeId != collegeId, ct)
+            || await scores.AnyAsync(s => s.CollegeId != collegeId, ct)
+            || await results.AnyAsync(r => r.CollegeId != collegeId || !scoreIds.Contains(r.StudentAssessmentScoreId)
+                || !mappingIds.Contains(r.AssessmentLearningOutcomeId), ct))
+            return Conflict(new { message = "Inconsistent trimester relationships. Nothing was deleted." });
+
+        await results.Where(r => r.CollegeId == collegeId).ExecuteDeleteAsync(ct);
+        await scores.Where(s => s.CollegeId == collegeId).ExecuteDeleteAsync(ct);
+        await mappings.Where(m => m.CollegeId == collegeId).ExecuteDeleteAsync(ct);
+        await assessments.Where(a => a.CollegeId == collegeId).ExecuteDeleteAsync(ct);
+        await enrolments.Where(e => e.CollegeId == collegeId).ExecuteDeleteAsync(ct);
+        await offerings.Where(o => o.CollegeId == collegeId).ExecuteDeleteAsync(ct);
+        return null;
+    }
 
     [HttpPost("trimesters")]
     [ValidateAntiForgeryToken]
@@ -287,15 +364,24 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
     }
 
     [HttpGet("students")]
-    public async Task<IActionResult> Students(Guid collegeId, CancellationToken cancellationToken) => Ok(await db.CollegeMemberships.AsNoTracking()
-        .Where(m => m.CollegeId == collegeId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student))
-        .Select(m => new { m.User.Id, m.User.FirstName, m.User.LastName, m.User.Email, m.User.StudentNo, m.User.IsActive })
-        .ToListAsync(cancellationToken));
+    public Task<IActionResult> Students(Guid collegeId, CancellationToken cancellationToken, [FromQuery] bool includeInactive = false)
+        => ListMembers(collegeId, Roles.Role_Student, includeInactive, cancellationToken);
 
     [HttpGet("tutors")]
-    public async Task<IActionResult> Tutors(Guid collegeId, CancellationToken cancellationToken) => Ok(await db.CollegeMemberships.AsNoTracking()
-        .Where(m => m.CollegeId == collegeId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor))
-        .Select(m => new { m.User.Id, m.User.FirstName, m.User.LastName, m.User.Email, m.User.TutorNo, m.User.IsActive })
+    public Task<IActionResult> Tutors(Guid collegeId, CancellationToken cancellationToken, [FromQuery] bool includeInactive = false)
+        => ListMembers(collegeId, Roles.Role_Tutor, includeInactive, cancellationToken);
+
+    private async Task<IActionResult> ListMembers(Guid collegeId, string memberRole, bool includeInactive, CancellationToken cancellationToken)
+        => Ok(await db.CollegeMemberships.AsNoTracking()
+        .Where(m => m.CollegeId == collegeId && (includeInactive || (m.IsActive && m.User.IsActive)) && m.Roles.Any(r => r.Role == memberRole))
+        .OrderBy(m => m.User.LastName).ThenBy(m => m.User.FirstName).ThenBy(m => m.User.Email)
+        .Select(m => new { m.User.Id, m.User.FirstName, m.User.LastName, m.User.Email,
+            TutorNo = memberRole == Roles.Role_Tutor ? m.User.TutorNo : null,
+            StudentNo = memberRole == Roles.Role_Student ? m.User.StudentNo : null,
+            IsActive = m.IsActive && m.User.IsActive,
+            CanEdit = m.IsActive && m.User.IsActive && !db.CollegeMemberships.Any(other => other.UserId == m.UserId && other.CollegeId != collegeId)
+                && !m.Roles.Any(r => r.Role != memberRole)
+                && !db.UserRoles.Any(ur => ur.UserId == m.UserId && db.Roles.Any(role => role.Id == ur.RoleId && role.Name != memberRole)) })
         .ToListAsync(cancellationToken));
 
     [HttpPost("members")]
@@ -303,6 +389,7 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
     public async Task<IActionResult> AddMember(Guid collegeId, AddCollegeMemberRequest request, CancellationToken cancellationToken)
     {
         if (!IsMemberRole(request.Role)) return BadRequest(new { message = "Select Tutor or Student." });
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var user = await users.FindByEmailAsync(request.Email.Trim());
         if (user is null || !user.IsActive) return NotFound(new { message = "An active account with that email was not found." });
         if (await IsRestrictedAccount(user)) return Conflict(new { message = "This account is reserved for platform or school administration." });
@@ -310,6 +397,14 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
             .SingleOrDefaultAsync(m => m.CollegeId == collegeId && m.UserId == user.Id, cancellationToken);
         if (membership is not null && !membership.IsActive)
             return Conflict(new { message = "The existing college membership is inactive." });
+        if (request.Role == Roles.Role_Student && !string.IsNullOrWhiteSpace(request.StudentNo))
+        {
+            var number = request.StudentNo.Trim();
+            if ((!string.IsNullOrEmpty(user.StudentNo) && !string.Equals(user.StudentNo, number, StringComparison.OrdinalIgnoreCase))
+                || await StudentNumberTaken(number, cancellationToken, user.Id))
+                return Conflict(new { message = "The student ID does not match this account or is already in use." });
+            if (string.IsNullOrEmpty(user.StudentNo)) user.StudentNo = number;
+        }
         if (membership is null)
         {
             membership = new CollegeMembership { CollegeId = collegeId, UserId = user.Id, IsActive = true };
@@ -318,8 +413,12 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
         if (!membership.Roles.Any(r => r.Role == request.Role))
             membership.Roles.Add(new CollegeMembershipRole { CollegeId = collegeId, UserId = user.Id, Role = request.Role });
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return NoContent();
     }
+
+    private Task<bool> StudentNumberTaken(string number, CancellationToken ct, string? exceptUser = null) =>
+        db.Users.AnyAsync(u => u.Id != exceptUser && u.StudentNo != null && u.StudentNo.ToUpper() == number.ToUpper(), ct);
 
     [HttpPost("members/new")]
     [ValidateAntiForgeryToken]
@@ -328,11 +427,21 @@ public sealed class CollegeWorkspaceController(ApplicationDbContext db, UserMana
         if (!IsMemberRole(request.Role)) return BadRequest(new { message = "Select Tutor or Student." });
         if (await users.FindByEmailAsync(request.Email) is not null)
             return Conflict(new { message = "An account with this email already exists. Assign the existing account instead." });
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var studentNo = request.Role == Roles.Role_Student ? request.StudentNo?.Trim() : null;
+        if (request.Role == Roles.Role_Student)
+        {
+            if (string.IsNullOrWhiteSpace(studentNo)) return BadRequest(new { message = "Student ID is required." });
+            if (await StudentNumberTaken(studentNo, cancellationToken))
+                return Conflict(new { message = "Student ID is already in use." });
+        }
+        else if (string.IsNullOrWhiteSpace(request.FirstName) || string.IsNullOrWhiteSpace(request.LastName))
+            return BadRequest(new { message = "Enter both names." });
         var user = new ApplicationUser
         {
             UserName = request.Email, Email = request.Email, EmailConfirmed = true,
-            FirstName = request.FirstName, LastName = request.LastName, IsActive = true, MustChangePassword = true
+            FirstName = request.FirstName?.Trim() ?? "", LastName = request.LastName?.Trim() ?? "", StudentNo = studentNo,
+            IsActive = true, MustChangePassword = true
         };
         var created = await users.CreateAsync(user, request.TemporaryPassword);
         if (!created.Succeeded)
@@ -371,16 +480,20 @@ public sealed record CollegeCourseRequest(
     [Required, MaxLength(100)] string Name,
     [Required, MaxLength(50)] string Code,
     [MaxLength(255)] string? Description,
-    [Required] string QualificationId);
-public sealed record AddCollegeMemberRequest([Required, EmailAddress, MaxLength(256)] string Email, [Required] string Role);
+    [Required] string QualificationId,
+    List<CourseOutcomeInput>? Outcomes = null);
+public sealed record AddCollegeMemberRequest([Required, EmailAddress, MaxLength(256)] string Email, [Required] string Role,
+    [MaxLength(255)] string? StudentNo = null);
 public sealed record CreateCollegeMemberRequest(
     [Required, EmailAddress, MaxLength(256)] string Email,
-    [Required, MaxLength(50)] string FirstName,
-    [Required, MaxLength(50)] string LastName,
+    [MaxLength(50)] string? FirstName,
+    [MaxLength(50)] string? LastName,
     [Required] string TemporaryPassword,
-    [Required] string Role);
+    [Required] string Role,
+    [MaxLength(255)] string? StudentNo = null);
 public sealed record CreateQualificationTypeRequest([Required, MaxLength(50)] string Name);
 public sealed record CollegeQualificationRequest([Required, MaxLength(50)] string Name, [Required] string TypeId, int Level);
 public sealed record CollegeTrimesterRequest([Range(1900, 9999)] int AcademicYear, [Range(1, 3)] int TrimesterNumber);
+public sealed record DeleteTrimestersRequest([Required] string[] Ids);
 public sealed record CollegeOfferingRequest([Required] string CourseId, [Required] string TrimesterId, string? TutorId);
 public sealed record EnrolStudentRequest([Required] string StudentId);

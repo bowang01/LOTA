@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ClosedXML.Excel;
 using LOTA.DataAccess.Data;
 using LOTA.Model;
 using LOTA.Utility;
@@ -15,6 +16,20 @@ namespace LOTA.Test;
 
 public sealed class CollegeWorkspaceTests
 {
+    private static IFormFile Workbook(FileContentResult template, params (string First, string Second)[] rows)
+    {
+        using var book = new XLWorkbook(new MemoryStream(template.FileContents));
+        for (var i = 0; i < rows.Length; i++)
+        {
+            book.Worksheet(1).Cell(i + 2, 1).Value = rows[i].First;
+            book.Worksheet(1).Cell(i + 2, 2).Value = rows[i].Second;
+        }
+        var stream = new MemoryStream();
+        book.SaveAs(stream);
+        stream.Position = 0;
+        return new FormFile(stream, 0, stream.Length, "file", "test.xlsx");
+    }
+
     [Fact]
     public async Task DatabaseEnforcesCourseCodeUniquenessWithinCollege()
     {
@@ -32,8 +47,10 @@ public sealed class CollegeWorkspaceTests
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
     }
 
-    [Fact]
-    public async Task CourseAndStudentListsOnlyContainSelectedCollegeRecords()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CourseAndStudentListsOnlyContainSelectedCollegeRecords(bool retakeFromResults)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -91,6 +108,14 @@ public sealed class CollegeWorkspaceTests
         Assert.Equal(201, Assert.IsType<ObjectResult>(await controller.CreateQualification(first, qualificationRequest, default)).StatusCode);
         Assert.Equal(first, (await db.Qualification.SingleAsync(q => q.QualificationName == "New qualification")).CollegeId);
         Assert.IsType<ConflictObjectResult>(await controller.CreateQualification(first, qualificationRequest, default));
+        var unused = await db.Qualification.SingleAsync(q => q.QualificationName == "New qualification");
+        Assert.IsType<BadRequestObjectResult>(await controller.UpdateQualification(first, unused.Id, qualificationRequest with { Level = 11 }, default));
+        Assert.IsType<NoContentResult>(await controller.UpdateQualification(first, unused.Id, qualificationRequest with { Level = 10 }, default));
+        Assert.IsType<NotFoundResult>(await controller.DeleteQualification(second, unused.Id, default));
+        Assert.IsType<ConflictObjectResult>(await controller.DeleteQualification(first, "qa", default));
+        Assert.IsType<NoContentResult>(await controller.DeleteQualification(first, unused.Id, default));
+        Assert.False(await db.Qualification.AnyAsync(q => q.Id == unused.Id));
+        Assert.True(await db.Qualification.AnyAsync(q => q.Id == "qa"));
         db.Trimester.Add(new Trimester { Id = "other-trimester", AcademicYear = 2345, TrimesterNumber = 1, CollegeId = second });
         await db.SaveChangesAsync();
         var trimesterRequest = new CollegeTrimesterRequest(2345, 1);
@@ -125,7 +150,9 @@ public sealed class CollegeWorkspaceTests
         Assert.Equal(first, enrolment.CollegeId);
         Assert.Equal(trimester.Id, enrolment.TrimesterId);
         Assert.IsType<ConflictObjectResult>(await controller.RemoveMemberRole(first, "s1", Roles.Role_Tutor, default));
+        Assert.IsType<ConflictObjectResult>(await controller.RemoveTutors(first, new(["s1"]), default));
         Assert.IsType<ConflictObjectResult>(await controller.RemoveMemberRole(first, "s1", Roles.Role_Student, default));
+        Assert.IsType<ConflictObjectResult>(await controller.RemoveStudents(first, new(["s1"]), default));
         Assert.IsType<BadRequestObjectResult>(await controller.RemoveMemberRole(first, "s1", Roles.Role_Admin, default));
         Assert.IsType<NoContentResult>(await controller.RemoveMemberRole(second, "s1", Roles.Role_Student, default));
         Assert.True(await db.CollegeMembershipRoles.AnyAsync(r => r.CollegeId == first && r.UserId == "s1" && r.Role == Roles.Role_Student));
@@ -143,11 +170,24 @@ public sealed class CollegeWorkspaceTests
         var wrongSum = new CollegeAssessmentRequest("Test", assessmentType.Id, 30, 100, new List<AssessmentOutcomeRequest> { new(outcome.Id, 99) });
         Assert.IsType<BadRequestObjectResult>(await assessments.Create(first, savedOffering.Id, wrongSum, default));
         var assessmentRequest = new CollegeAssessmentRequest("Test", assessmentType.Id, 60, 100, new List<AssessmentOutcomeRequest> { new(outcome.Id, 100) });
+        Assert.IsType<BadRequestObjectResult>(await assessments.Create(first, savedOffering.Id, assessmentRequest with { Weight = 0 }, default));
         Assert.Equal(201, Assert.IsType<ObjectResult>(await assessments.Create(first, savedOffering.Id, assessmentRequest, default)).StatusCode);
         var savedAssessment = await db.Assessment.SingleAsync(a => a.CollegeId == first && a.CourseOfferingId == savedOffering.Id);
         Assert.Equal(trimester.Id, savedAssessment.TrimesterId);
         Assert.Equal(first, (await db.AssessmentLearningOutcome.SingleAsync(a => a.AssessmentId == savedAssessment.Id)).CollegeId);
         Assert.IsType<OkObjectResult>(await assessments.Detail(first, savedOffering.Id, savedAssessment.Id!, default));
+        var assigned = Assert.IsType<OkObjectResult>(await assessments.Management(first, default, true));
+        var group = Assert.Single(JsonSerializer.SerializeToElement(assigned.Value).EnumerateArray());
+        Assert.Equal(savedOffering.Id, group.GetProperty("Id").GetString());
+        Assert.True(group.GetProperty("Current").GetBoolean());
+        var card = Assert.Single(group.GetProperty("Assessments").EnumerateArray());
+        Assert.False(card.GetProperty("HasScores").GetBoolean());
+        Assert.Equal(savedAssessment.Id, card.GetProperty("Id").GetString());
+        Assert.IsType<ForbidResult>(await assessments.Management(second, default));
+        var extraAssessment = assessmentRequest with { Weight = 40, Name = "Quiz" };
+        Assert.Equal(201, Assert.IsType<ObjectResult>(await assessments.Create(first, savedOffering.Id, extraAssessment, default)).StatusCode);
+        var quiz = await db.Assessment.SingleAsync(a => a.CourseOfferingId == savedOffering.Id && a.AssessmentName == "Quiz");
+        Assert.IsType<NoContentResult>(await assessments.Delete(first, savedOffering.Id, quiz.Id!, default));
         Assert.IsType<NoContentResult>(await assessments.Update(first, savedOffering.Id, savedAssessment.Id!, assessmentRequest, default));
         Assert.IsType<NotFoundResult>(await assessments.Update(second, savedOffering.Id, savedAssessment.Id!, assessmentRequest, default));
         var overWeight = new CollegeAssessmentRequest("Second", assessmentType.Id, 50, 100, new List<AssessmentOutcomeRequest> { new(outcome.Id, 100) });
@@ -164,7 +204,16 @@ public sealed class CollegeWorkspaceTests
         Assert.IsType<BadRequestObjectResult>(await scoreController.Save(first, savedAssessment.Id!, "s2", validScores, default));
         Assert.IsType<NotFoundResult>(await scoreController.Save(second, savedAssessment.Id!, "s2", validScores, default));
         Assert.IsType<BadRequestObjectResult>(await scoreController.Save(first, savedAssessment.Id!, "s1", new SaveCollegeScoresRequest(new List<CollegeScoreEntry> { new(mapping.Id!, 101) }), default));
-        Assert.IsType<NoContentResult>(await scoreController.Save(first, savedAssessment.Id!, "s1", validScores, default));
+        var row = new StudentScoreRow("s1", validScores.Scores);
+        Assert.IsType<NotFoundResult>(await scoreController.Batch(second, savedAssessment.Id!, new([row]), default));
+        Assert.IsType<BadRequestObjectResult>(await scoreController.Batch(first, savedAssessment.Id!, new([row, row]), default));
+        Assert.IsType<BadRequestObjectResult>(await scoreController.Batch(first, savedAssessment.Id!, new([row, new("s2", row.Scores)]), default));
+        Assert.False(await db.StudentAssessmentScore.AnyAsync(s => s.AssessmentId == savedAssessment.Id));
+        Assert.IsType<BadRequestObjectResult>(await scoreController.Attendance(first, savedAssessment.Id!, "s2", new(true), default));
+        Assert.IsType<NoContentResult>(await scoreController.Attendance(first, savedAssessment.Id!, "s1", new(true), default));
+        Assert.Equal("NotAttended", (await db.StudentAssessmentScore.SingleAsync(s => s.AssessmentId == savedAssessment.Id)).Status);
+        Assert.IsType<NoContentResult>(await scoreController.Batch(first, savedAssessment.Id!, new([row]), default));
+        Assert.Null((await db.StudentAssessmentScore.SingleAsync(s => s.AssessmentId == savedAssessment.Id)).Status);
         Assert.IsType<ConflictObjectResult>(await assessments.Update(first, savedOffering.Id, savedAssessment.Id!, assessmentRequest, default));
         Assert.IsType<ConflictObjectResult>(await assessments.Delete(first, savedOffering.Id, savedAssessment.Id!, default));
         var savedScore = await db.StudentAssessmentScore.Include(s => s.StudentLOScores).SingleAsync(s => s.AssessmentId == savedAssessment.Id && s.StudentId == "s1");
@@ -186,12 +235,56 @@ public sealed class CollegeWorkspaceTests
             } }
         };
         Assert.IsType<NotFoundResult>(await otherTutor.Sheet(first, savedAssessment.Id!, default));
+        var unassigned = new CollegeAssessmentsController(db, new CollegeAccessService(db))
+            { ControllerContext = otherTutor.ControllerContext };
+        var hidden = Assert.IsType<OkObjectResult>(await unassigned.Management(first, default, false, savedOffering.Id));
+        Assert.Empty(JsonSerializer.SerializeToElement(hidden.Value).EnumerateArray());
+        Assert.IsType<NotFoundResult>(await unassigned.Detail(first, savedOffering.Id, savedAssessment.Id!, default));
+        Assert.IsType<NotFoundResult>(await unassigned.Update(first, savedOffering.Id, savedAssessment.Id!, assessmentRequest, default));
+        Assert.IsType<NotFoundResult>(await unassigned.Delete(first, savedOffering.Id, savedAssessment.Id!, default));
+        db.CollegeMembershipRoles.Add(new CollegeMembershipRole { CollegeId = first, UserId = "t2", Role = Roles.Role_Admin });
+        await db.SaveChangesAsync();
+        var adminView = Assert.IsType<OkObjectResult>(await unassigned.Management(first, default, false, savedOffering.Id));
+        var overview = Assert.Single(JsonSerializer.SerializeToElement(adminView.Value).EnumerateArray());
+        Assert.True(overview.GetProperty("Assessments")[0].GetProperty("HasScores").GetBoolean());
+        var tutorView = Assert.IsType<OkObjectResult>(await unassigned.Management(first, default, true));
+        Assert.Empty(JsonSerializer.SerializeToElement(tutorView.Value).EnumerateArray());
+        db.CollegeMembershipRoles.Remove(await db.CollegeMembershipRoles.SingleAsync(r => r.CollegeId == first && r.UserId == "t2" && r.Role == Roles.Role_Admin));
+        await db.SaveChangesAsync();
+        Assert.IsType<NotFoundResult>(await otherTutor.Batch(first, savedAssessment.Id!, new([row]), default));
+        Assert.IsType<NotFoundResult>(await otherTutor.Attendance(first, savedAssessment.Id!, "s1", new(true), default));
         Assert.IsType<NotFoundResult>(await otherTutor.Save(first, savedAssessment.Id!, "s1", validScores, default));
         Assert.IsType<ConflictObjectResult>(await scoreController.Retake(first, savedAssessment.Id!, "s1", new CollegeRetakeRequest(mapping.Id!, 75), default));
         Assert.IsType<NotFoundResult>(await scoreController.Retake(second, savedAssessment.Id!, "s1", new CollegeRetakeRequest(mapping.Id!, 75), default));
         Assert.IsType<NoContentResult>(await scoreController.Save(first, savedAssessment.Id!, "s1", new SaveCollegeScoresRequest(new List<CollegeScoreEntry> { new(mapping.Id!, 40) }), default));
         Assert.IsType<BadRequestObjectResult>(await scoreController.Retake(first, savedAssessment.Id!, "s1", new CollegeRetakeRequest(mapping.Id!, 101), default));
-        Assert.IsType<NoContentResult>(await scoreController.Retake(first, savedAssessment.Id!, "s1", new CollegeRetakeRequest(mapping.Id!, 75), default));
+        if (retakeFromResults)
+        {
+            var retake = new ResultRetakeRequest(outcome.Id!, [new(mapping.Id!, 75)]);
+            Assert.IsType<ConflictObjectResult>(await scoreController.ResultRetakes(first, savedOffering.Id, "s1", retake, default));
+            Assert.IsType<NotFoundResult>(await scoreController.ResultRetakes(second, savedOffering.Id, "s1", retake, default));
+            Assert.IsType<NotFoundResult>(await otherTutor.ResultRetakes(first, savedOffering.Id, "s1", retake, default));
+            Assert.Equal(201, Assert.IsType<ObjectResult>(await assessments.Create(first, savedOffering.Id, extraAssessment with { Weight = 20 }, default)).StatusCode);
+            var resultsQuiz = await db.Assessment.SingleAsync(a => a.CourseOfferingId == savedOffering.Id && a.AssessmentName == "Quiz");
+            var quizMapping = await db.AssessmentLearningOutcome.SingleAsync(m => m.AssessmentId == resultsQuiz.Id);
+            Assert.IsType<NoContentResult>(await scoreController.Save(first, resultsQuiz.Id!, "s1", new([new(quizMapping.Id!, 60)]), default));
+            Assert.IsType<BadRequestObjectResult>(await scoreController.ResultRetakes(first, savedOffering.Id, "s1", retake with { Scores = [new(quizMapping.Id!, 70)] }, default));
+            Assert.Equal(201, Assert.IsType<ObjectResult>(await assessments.Create(first, savedOffering.Id, extraAssessment with { Weight = 20, Name = "Project" }, default)).StatusCode);
+            var project = await db.Assessment.SingleAsync(a => a.CourseOfferingId == savedOffering.Id && a.AssessmentName == "Project");
+            var projectMapping = await db.AssessmentLearningOutcome.SingleAsync(m => m.AssessmentId == project.Id);
+            Assert.IsType<NoContentResult>(await scoreController.Save(first, resultsQuiz.Id!, "s1", new([new(quizMapping.Id!, 30)]), default));
+            Assert.IsType<NoContentResult>(await scoreController.Save(first, project.Id!, "s1", new([new(projectMapping.Id!, 80)]), default));
+            Assert.IsType<BadRequestObjectResult>(await scoreController.ResultRetakes(first, savedOffering.Id, "s1", retake, default));
+            var invalidBatch = retake with { Scores = [new(mapping.Id!, 75), new(quizMapping.Id!, 101)] };
+            Assert.IsType<BadRequestObjectResult>(await scoreController.ResultRetakes(first, savedOffering.Id, "s1", invalidBatch, default));
+            Assert.False(await db.StudentLOScore.AnyAsync(s => s.CollegeId == first && s.IsRetake));
+            retake = retake with { Scores = [new(mapping.Id!, 75), new(quizMapping.Id!, 0)] };
+            Assert.IsType<NoContentResult>(await scoreController.ResultRetakes(first, savedOffering.Id, "s1", retake, default));
+            Assert.True(await db.StudentLOScore.AnyAsync(s => s.AssessmentLearningOutcomeId == quizMapping.Id && s.IsActive && s.IsRetake && s.Score == 0));
+            Assert.IsType<ConflictObjectResult>(await scoreController.ResultRetakes(first, savedOffering.Id, "s1", retake, default));
+        }
+        else
+            Assert.IsType<NoContentResult>(await scoreController.Retake(first, savedAssessment.Id!, "s1", new CollegeRetakeRequest(mapping.Id!, 75), default));
         var history = await db.StudentLOScore.AsNoTracking().Where(s => s.StudentAssessmentScoreId == savedScore.Id).ToListAsync();
         Assert.Equal(2, history.Count);
         Assert.Contains(history, s => !s.IsActive && s.Score == 40);
@@ -206,8 +299,79 @@ public sealed class CollegeWorkspaceTests
         };
         var result = Assert.IsType<OkObjectResult>(await studentController.Results(first, default));
         var resultJson = JsonSerializer.Serialize(result.Value);
+        Assert.IsType<ForbidResult>(await studentController.Results(second, default));
+        Assert.Contains("\"TotalScore\":40", resultJson);
+        Assert.Contains("\"Score\":75", resultJson);
         Assert.Contains("New course", resultJson);
         Assert.Contains("LO Updated", resultJson);
         Assert.DoesNotContain("Second college course", resultJson);
+
+        var teaching = new CollegeTeachingController(db, new CollegeAccessService(db))
+            { ControllerContext = otherTutor.ControllerContext };
+        var courseFile = Workbook(Assert.IsType<FileContentResult>(controller.CourseTemplate(first)),
+            ("Spreadsheet course", "XL01"), ("Duplicate", "xl01"));
+        var courseReport = Assert.IsType<OkObjectResult>(await controller.ImportCourses(first, "qa", courseFile, default));
+        Assert.Equal(1, JsonSerializer.SerializeToElement(courseReport.Value).GetProperty("created").GetInt32());
+        var imported = await db.Course.SingleAsync(c => c.CourseCode == "XL01");
+        Assert.Equal(first, imported.CollegeId);
+        Assert.IsType<NoContentResult>(await controller.UpdateCourse(first, imported.Id,
+            new("Updated", "XL01", "", "qa", [new(null, "LO1", "First")]), default));
+        Assert.IsType<ConflictObjectResult>(await controller.UpdateCourse(first, imported.Id,
+            new("Updated", "XL01", "", "qa", [new(outcome.Id, "LO1", "Wrong course")]), default));
+        Assert.IsType<NoContentResult>(await controller.DeleteCourses(first, new([imported.Id]), default));
+        Assert.False(await db.LearningOutcome.AnyAsync(lo => lo.CourseId == imported.Id));
+        Assert.IsType<NotFoundResult>(await teaching.Roster(first, savedOffering.Id, default));
+        Assert.IsType<NotFoundResult>(await teaching.Edit(first, created.Id, new("blocked", []), default));
+        teaching.ControllerContext = studentController.ControllerContext;
+        Assert.IsType<OkObjectResult>(await teaching.Roster(first, savedOffering.Id, default));
+        Assert.IsType<NotFoundResult>(await teaching.Roster(second, savedOffering.Id, default));
+        Assert.IsType<ConflictObjectResult>(await teaching.Remove(first, savedOffering.Id, "s1", default));
+        Assert.IsType<ConflictObjectResult>(await teaching.Edit(first, created.Id, new("blocked", []), default));
+        var changes = new TeachingCourseRequest("updated", [new(outcome.Id, "LO Updated", "updated")]);
+        Assert.IsType<NoContentResult>(await teaching.Edit(first, created.Id, changes, default));
+        Assert.IsType<ConflictObjectResult>(await controller.DeleteCourses(first, new([created.Id]), default));
+        Assert.IsType<NotFoundResult>(await controller.DeleteCourses(first, new(["a", "b"]), default));
+        Assert.IsType<BadRequestObjectResult>(await controller.CreateOfferings(first,
+            new([new("a", trimester.Id, "s1"), new("b", trimester.Id, null)]), default));
+        Assert.False(await db.TrimesterCourse.AnyAsync(o => o.CourseId == "a"));
+        Assert.IsType<NoContentResult>(await controller.CreateOfferings(first, new([new("a", trimester.Id, "s1")]), default));
+        var additional = await db.TrimesterCourse.SingleAsync(o => o.CourseId == "a");
+        Assert.IsType<NotFoundResult>(await teaching.Add(first, additional.Id, new(["s1", "s2"]), default));
+        Assert.IsType<NoContentResult>(await teaching.Add(first, additional.Id, new(["s1"]), default));
+        Assert.IsType<NoContentResult>(await teaching.Remove(first, additional.Id, "s1", default));
+        existing.StudentNo = "00001";
+        existing.Email = "student1@example.test";
+        await db.SaveChangesAsync();
+        var studentFile = Workbook(Assert.IsType<FileContentResult>(teaching.Template(first)),
+            ("00001", "wrong@example.test"), ("00001", ""), ("", existing.Email));
+        var enrolReport = Assert.IsType<OkObjectResult>(await teaching.Import(first, additional.Id, studentFile, default));
+        Assert.Equal(1, JsonSerializer.SerializeToElement(enrolReport.Value).GetProperty("created").GetInt32());
+        Assert.Equal(2, JsonSerializer.SerializeToElement(enrolReport.Value).GetProperty("errors").GetArrayLength());
+        Assert.IsType<NotFoundResult>(await controller.DeleteOffering(second, additional.Id, default));
+        Assert.IsType<NoContentResult>(await controller.DeleteOffering(first, additional.Id, default));
+        Assert.False(await db.StudentCourse.AnyAsync(e => e.CourseOfferingId == additional.Id));
+        Assert.True(await db.StudentCourse.AnyAsync(e => e.CourseOfferingId == savedOffering.Id));
+        Assert.IsType<NoContentResult>(await controller.DeleteCourses(first, new(["a"]), default));
+
+        var extra = new Trimester { Id = "extra", CollegeId = first, AcademicYear = 2345, TrimesterNumber = 2, IsActive = false };
+        db.Trimester.Add(extra);
+        await db.SaveChangesAsync();
+        var terms = Assert.IsType<OkObjectResult>(await controller.Trimesters(first, default, 2345));
+        Assert.Contains("extra", JsonSerializer.Serialize(terms.Value));
+        Assert.DoesNotContain("other-trimester", JsonSerializer.Serialize(terms.Value));
+        Assert.IsType<NotFoundResult>(await controller.DeleteTrimesters(first, new(new[] { trimester.Id, "other-trimester" }), default));
+        Assert.True(await db.Trimester.AnyAsync(t => t.Id == trimester.Id));
+        var batch = new DeleteTrimestersRequest(new[] { trimester.Id, extra.Id });
+        await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER block_delete BEFORE DELETE ON Trimester BEGIN SELECT RAISE(ABORT, 'rollback'); END;");
+        await Assert.ThrowsAsync<SqliteException>(() => controller.DeleteTrimesters(first, batch, default));
+        Assert.Equal(2, await db.StudentLOScore.CountAsync(s => s.StudentAssessmentScoreId == savedScore.Id));
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER block_delete");
+        Assert.IsType<NoContentResult>(await controller.DeleteTrimesters(first, batch, default));
+        Assert.False(await db.StudentLOScore.AnyAsync(s => s.StudentAssessmentScoreId == savedScore.Id));
+        Assert.False(await db.StudentCourse.AnyAsync(s => s.TrimesterId == trimester.Id));
+        Assert.False(await db.TrimesterCourse.AnyAsync(s => s.TrimesterId == trimester.Id));
+        Assert.False(await db.Trimester.AnyAsync(t => batch.Ids.Contains(t.Id)));
+        Assert.True(await db.Trimester.AnyAsync(t => t.Id == "other-trimester"));
+        Assert.True(await db.Course.AnyAsync(c => c.Id == created.Id));
     }
 }
