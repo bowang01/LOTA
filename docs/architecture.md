@@ -2,10 +2,12 @@
 
 ## Current system
 
-`LOTAWeb` hosts ASP.NET Core MVC, Razor and ASP.NET Core Identity. `LOTA.Service` provides business services backed by repositories and `ApplicationDbContext` in `LOTA.DataAccess`. SQL Server is configured in `LOTAWeb/Program.cs`. The application applies EF Core migrations at startup. Admin, Tutor and Student MVC areas use Identity roles. The existing system has no college-level tenant isolation.
+The React and TypeScript client uses Mantine and same-origin ASP.NET Core Identity cookies. The frontend container serves the client on port 3000 and proxies API and Identity requests to LOTAWeb. The backend uses EF Core with SQL Server and applies migrations on startup.
 
-## Target direction
+## Authorization
 
-A React/TypeScript frontend communicates with a backend API. A college is a tenant; a user can belong to more than one college. Authorization must resolve and validate membership on the server and apply the selected college to all tenant-owned data operations. Role scope, shared reference data, tenant switching, authentication mechanism and legacy data assignment need design and verification before implementation. See `adr/0001-college-tenancy.md`.
+See the [role matrix and assignment guide](roles.md) and [college tenancy decision](adr/0001-college-tenancy.md). SuperAdmin manages colleges and their administrators. College business APIs require active college membership, an applicable college role and checks on the requested records. The portal remembers valid workspace selections per user in the browser tab. The server rechecks access on each request.
 
-During migration, a temporary guard restricts the legacy `/Admin`, `/Tutor`, `/Student` and `/api/admin` paths to a matching role in the sole college, rejects legacy writes and returns 503 if more than one college exists. Platform and school super administrators cannot use these paths or the college membership API. It is a transition safeguard, not a substitute for partitioning business records or a complete audit of all paths. Until every access path is protected and tested, the system must not be exposed as a multi-tenant application.
+## Legacy endpoints
+
+Migrated page URLs redirect to the React client. Remaining MVC business pages and the global Admin API still depend on legacy roles and are not tenant-isolated. LegacyCollegeGuard blocks school administrators from college APIs and legacy business routes. It restricts remaining legacy business endpoints to a matching membership in the sole college, blocks writes and denies access while a password change is required. Multiple colleges disable these legacy business endpoints. See [API conventions](api-conventions.md) for current routes and limits.

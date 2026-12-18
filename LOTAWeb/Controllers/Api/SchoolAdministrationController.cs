@@ -23,7 +23,12 @@ public sealed class SchoolAdministrationController(ApplicationDbContext db, User
     {
         Response.Headers.CacheControl = "no-store";
         var colleges = await db.Colleges.AsNoTracking().OrderBy(c => c.Name)
-            .Select(c => new { c.Id, c.Name, c.Code, c.IsActive })
+            .Select(c => new
+            {
+                c.Id, c.Name, c.Code, c.IsActive,
+                ActiveAdminCount = db.BusinessMemberships.Count(m => m.CollegeId == c.Id && m.IsActive && m.User.IsActive
+                    && m.Roles.Any(r => r.Role == Roles.Role_Admin))
+            })
             .ToListAsync(cancellationToken);
         return Ok(colleges);
     }
@@ -42,6 +47,24 @@ public sealed class SchoolAdministrationController(ApplicationDbContext db, User
         db.Colleges.Add(college);
         await db.SaveChangesAsync(cancellationToken);
         return StatusCode(StatusCodes.Status201Created, new { college.Id, college.Name, college.Code, college.IsActive });
+    }
+
+    [HttpPut("colleges/{collegeId:guid}")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UpdateCollege(Guid collegeId, CreateCollegeRequest request, CancellationToken cancellationToken)
+    {
+        var college = await db.Colleges.SingleOrDefaultAsync(c => c.Id == collegeId, cancellationToken);
+        if (college == null) return NotFound();
+        var code = request.Code.Trim().ToUpperInvariant();
+        var name = request.Name.Trim();
+        if (name.Length == 0 || code.Length == 0)
+            return BadRequest(new { message = "College name and code are required." });
+        if (await db.Colleges.AnyAsync(c => c.Id != collegeId && c.Code == code, cancellationToken))
+            return Conflict(new { message = "That college code is already in use." });
+        college.Name = name;
+        college.Code = code;
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
     }
 
     [HttpPut("colleges/{collegeId:guid}/status")]
@@ -79,15 +102,24 @@ public sealed class SchoolAdministrationController(ApplicationDbContext db, User
         return NoContent();
     }
 
+    [HttpGet("administrators")]
+    public Task<IActionResult> Administrators(CancellationToken cancellationToken)
+        => ListAdministrators(null, cancellationToken);
+
     [HttpGet("colleges/{collegeId:guid}/administrators")]
     public async Task<IActionResult> CollegeAdministrators(Guid collegeId, CancellationToken cancellationToken)
     {
         if (!await db.Colleges.AnyAsync(c => c.Id == collegeId, cancellationToken)) return NotFound();
+        return await ListAdministrators(collegeId, cancellationToken);
+    }
+
+    private async Task<IActionResult> ListAdministrators(Guid? collegeId, CancellationToken cancellationToken)
+    {
         Response.Headers.CacheControl = "no-store";
-        var administrators = await db.CollegeMemberships.AsNoTracking()
-            .Where(m => m.CollegeId == collegeId && m.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Admin))
-            .Select(m => new { m.UserId, m.User.Email, m.User.FirstName, m.User.LastName, m.User.IsActive })
-            .OrderBy(m => m.Email).ToListAsync(cancellationToken);
+        var administrators = await db.BusinessMemberships.AsNoTracking()
+            .Where(m => (collegeId == null || m.CollegeId == collegeId) && m.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Admin))
+            .Select(m => new { m.CollegeId, m.UserId, m.User.Email, m.User.FirstName, m.User.LastName, m.User.IsActive, m.User.MustChangePassword })
+            .OrderBy(m => m.Email).ThenBy(m => m.CollegeId).ToListAsync(cancellationToken);
         return Ok(administrators);
     }
 

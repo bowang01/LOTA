@@ -27,6 +27,17 @@ namespace LOTA.DataAccess.Data
         public DbSet<CollegeMembership> CollegeMemberships { get; set; }
         public DbSet<CollegeMembershipRole> CollegeMembershipRoles { get; set; }
 
+        // Legacy data can contain college assignments for a school administrator.
+        // Resolve the current Identity role from the database, including for directory reads.
+        public IQueryable<string> SuperAdminUserIds =>
+            from assignment in UserRoles
+            join role in Roles on assignment.RoleId equals role.Id
+            where role.NormalizedName == "SUPERADMIN"
+            select assignment.UserId;
+
+        public IQueryable<CollegeMembership> BusinessMemberships =>
+            CollegeMemberships.Where(m => !SuperAdminUserIds.Contains(m.UserId));
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
 

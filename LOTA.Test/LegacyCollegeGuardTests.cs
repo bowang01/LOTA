@@ -50,11 +50,30 @@ public sealed class LegacyCollegeGuardTests
         await guard.InvokeAsync(legacyWrite, db, access);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, legacyWrite.Response.StatusCode);
 
+        var member = await db.Users.SingleAsync(u => u.Id == "member");
+        member.MustChangePassword = true;
+        await db.SaveChangesAsync();
+        var forced = Context("member", "/Admin/Home");
+        await guard.InvokeAsync(forced, db, access);
+        Assert.Equal(StatusCodes.Status403Forbidden, forced.Response.StatusCode);
+        member.MustChangePassword = false;
         db.Colleges.Add(new College { Id = Guid.NewGuid(), Code = "BUS", Name = "Business" });
         await db.SaveChangesAsync();
         var multiple = Context("member", "/Admin/Home");
         await guard.InvokeAsync(multiple, db, access);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, multiple.Response.StatusCode);
+        Assert.Equal(1, calls);
+
+        var schoolRole = new Microsoft.AspNetCore.Identity.IdentityRole("SuperAdmin") { NormalizedName = "SUPERADMIN" };
+        db.Roles.Add(schoolRole);
+        db.UserRoles.Add(new Microsoft.AspNetCore.Identity.IdentityUserRole<string> { UserId = member.Id, RoleId = schoolRole.Id });
+        await db.SaveChangesAsync();
+        foreach (var path in new[] { "/api/colleges", $"/api/colleges/{id}/workspace/courses", "/Admin/Home" })
+        {
+            var school = Context(member.Id, path);
+            await guard.InvokeAsync(school, db, access);
+            Assert.Equal(StatusCodes.Status403Forbidden, school.Response.StatusCode);
+        }
         Assert.Equal(1, calls);
     }
 }

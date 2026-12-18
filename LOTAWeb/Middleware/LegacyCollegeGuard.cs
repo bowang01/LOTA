@@ -22,9 +22,7 @@ public sealed class LegacyCollegeGuard(RequestDelegate next)
         }
 
         var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var isSuperAdmin = !string.IsNullOrEmpty(userId) && await db.UserRoles
-            .Join(db.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.NormalizedName })
-            .AnyAsync(r => r.UserId == userId && r.NormalizedName == "SUPERADMIN", context.RequestAborted);
+        var isSuperAdmin = !string.IsNullOrEmpty(userId) && await db.SuperAdminUserIds.ContainsAsync(userId, context.RequestAborted);
         if (isSuperAdmin)
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -45,7 +43,8 @@ public sealed class LegacyCollegeGuard(RequestDelegate next)
         }
 
         var membership = string.IsNullOrEmpty(userId) ? null : await access.GetAccessAsync(userId, colleges[0], context.RequestAborted);
-        if (membership is null || !membership.Roles.Contains(role, StringComparer.Ordinal))
+        if (membership is null || !membership.Roles.Contains(role, StringComparer.Ordinal)
+            || await db.Users.AnyAsync(u => u.Id == userId && u.MustChangePassword, context.RequestAborted))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;

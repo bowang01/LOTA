@@ -28,24 +28,14 @@ namespace LOTA.DataAccess.Data
                 }
             }
 
-            string adminEmail = FirstNonEmpty(
-                configuration?["Admin_Email"],
-                configuration?["ADMIN_EMAIL"]) ?? "admin@weltec.ac.nz";
-            string adminPassword = FirstNonEmpty(
-                configuration?["Admin_Password"],
-                configuration?["ADMIN_PASSWORD"]) ?? "Admin123!";
-
-            bool forceReset = bool.TryParse(
-                FirstNonEmpty(configuration?["Admin_ForceReset"], configuration?["ADMIN_FORCE_RESET"]),
-                out bool resetValue) && resetValue;
-
-            if (forceReset)
+            // Bootstrap only a configured new school account. Legacy Admin users may
+            // own records and memberships across colleges and must never be reset here.
+            var adminEmail = FirstNonEmpty(configuration?["Admin_Email"], configuration?["ADMIN_EMAIL"]);
+            var adminPassword = FirstNonEmpty(configuration?["Admin_Password"], configuration?["ADMIN_PASSWORD"]);
+            if (adminEmail == null || adminPassword == null)
             {
-                var oldAdmins = userManager.GetUsersInRoleAsync(Roles.Role_Admin).GetAwaiter().GetResult();
-                foreach (var oldAdmin in oldAdmins)
-                {
-                    userManager.DeleteAsync(oldAdmin).GetAwaiter().GetResult();
-                }
+                logger?.LogWarning("Skipping SuperAdmin bootstrap because the email or password is missing.");
+                return;
             }
 
             var adminUser = userManager.FindByEmailAsync(adminEmail).GetAwaiter().GetResult();
@@ -69,7 +59,9 @@ namespace LOTA.DataAccess.Data
             var result = userManager.CreateAsync(newAdmin, adminPassword).GetAwaiter().GetResult();
             if (result.Succeeded)
             {
-                userManager.AddToRoleAsync(newAdmin, Roles.Role_SuperAdmin).GetAwaiter().GetResult();
+                var assignment = userManager.AddToRoleAsync(newAdmin, Roles.Role_SuperAdmin).GetAwaiter().GetResult();
+                if (!assignment.Succeeded)
+                    throw new InvalidOperationException("Unable to assign the configured school administrator role.");
                 logger?.LogInformation("Admin account created: {Email}", adminEmail);
                 Console.WriteLine($"Admin account created: {adminEmail}");
             }

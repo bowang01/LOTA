@@ -60,7 +60,7 @@ public sealed class CollegeTeachingController(ApplicationDbContext db, CollegeAc
             && (admin || (o.TutorId == userId && o.IsActive == true)), ct);
     }
 
-    private IQueryable<ApplicationUser> Students(Guid collegeId) => db.CollegeMemberships.AsNoTracking()
+    private IQueryable<ApplicationUser> Students(Guid collegeId) => db.BusinessMemberships.AsNoTracking()
         .Where(m => m.CollegeId == collegeId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student))
         .Select(m => m.User);
 

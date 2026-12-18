@@ -26,7 +26,7 @@ type Props = { title: string; children: ReactNode; submit: () => Promise<unknown
 export function CourseDialog({ title, children, submit, close, action, disabled, wide }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const danger = action === 'Delete' || action === 'Remove'
+  const danger = action === 'Delete' || action === 'Remove' || action === 'Disable'
   async function save(e: FormEvent) {
     e.preventDefault()
     if (disabled || busy) return
@@ -45,7 +45,7 @@ export function CourseDialog({ title, children, submit, close, action, disabled,
       <Group justify="flex-end">
         <Button color="gray" disabled={busy} type="button" data-autofocus={danger ? true : undefined} onClick={close}>{action ? 'Cancel' : 'Close'}</Button>
         {action && <Button type="submit" color={danger ? '#dc3545' : '#198754'} disabled={disabled} loading={busy}
-          leftSection={<Icon name={danger ? 'trash' : 'save'} />}>{action}</Button>}
+          leftSection={<Icon name={action === 'Disable' ? 'ban' : danger ? 'trash' : 'save'} />}>{action}</Button>}
       </Group>
     </Stack></form>
   </Modal>

@@ -47,3 +47,11 @@ Under `/api/colleges/{collegeId}/assessments/{assessmentId}/scores`, `PUT batch`
 Legacy LOResult Index links open `/results`, `/tutor-results` or `/student-results` according to the original area. Staff views use the college assessment list and score sheets. The student endpoint returns the signed-in student's profile, active enrolments, original assessment totals, attendance and current outcome marks. The displayed overall percentage uses summed original marks divided by summed assessment maxima. Absences count as zero. Missing marks leave the result pending.
 
 `POST /api/colleges/{collegeId}/offerings/{offeringId}/results/students/{studentId}/retakes` requires antiforgery validation and college Admin or assigned Tutor access. Send one outcomeId and a scores array of mappingId and score pairs. All failed mappings of that outcome must be supplied together. The results workflow requires at least 50% overall and rejects an existing retake or absence on that outcome. The transaction retains the original assessment totals and previous marks.
+
+## School portal
+
+Only an active SuperAdmin who has completed any mandatory password change can access these endpoints. Mutations require antiforgery validation.
+
+- `GET /api/school/colleges` includes an activeAdminCount for each college. It counts active accounts with an active membership and the college Admin role. Disabling a college retains its assignments.
+- `PUT /api/school/colleges/{collegeId}` updates the name and code while preserving the college ID, memberships and status. The server normalizes codes to uppercase and rejects duplicates.
+- `GET /api/school/administrators` lists Admin assignments across colleges. Each row includes the college ID, account ID, name, email, account status and mandatory password change flag. The college-specific directory remains available.

@@ -83,7 +83,7 @@ function App() {
         </div>
       </main>
     }
-    return <Portal superAdmin={state.session.roles.includes('SuperAdmin')}
+    return <Portal userId={state.session.userId} superAdmin={state.session.roles.includes('SuperAdmin')}
       name={state.session.displayName || state.session.userName || state.session.userId}
       busy={busy} error={error} logout={logout}
       hasPassword={state.session.hasPassword} changePassword={changePassword} />

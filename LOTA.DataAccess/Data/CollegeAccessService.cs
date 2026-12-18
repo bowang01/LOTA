@@ -8,7 +8,7 @@ public sealed class CollegeAccessService(ApplicationDbContext db)
 {
     public async Task<IReadOnlyList<CollegeAccess>> GetMembershipsAsync(string userId, CancellationToken cancellationToken = default)
     {
-        var memberships = await db.CollegeMemberships.AsNoTracking()
+        var memberships = await db.BusinessMemberships.AsNoTracking()
             .Where(m => m.UserId == userId && m.IsActive && m.College.IsActive && m.User.IsActive)
             .Select(m => new { m.CollegeId, m.College.Code, m.College.Name, Roles = m.Roles.Select(r => r.Role).ToList() })
             .OrderBy(m => m.Name)
@@ -18,7 +18,7 @@ public sealed class CollegeAccessService(ApplicationDbContext db)
 
     public async Task<CollegeAccess?> GetAccessAsync(string userId, Guid collegeId, CancellationToken cancellationToken = default)
     {
-        var membership = await db.CollegeMemberships.AsNoTracking()
+        var membership = await db.BusinessMemberships.AsNoTracking()
             .Where(m => m.UserId == userId && m.CollegeId == collegeId && m.IsActive && m.College.IsActive && m.User.IsActive)
             .Select(m => new { m.CollegeId, m.College.Code, m.College.Name, Roles = m.Roles.Select(r => r.Role).ToList() })
             .SingleOrDefaultAsync(cancellationToken);

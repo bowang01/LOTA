@@ -4,14 +4,16 @@ import { useMediaQuery } from '@mantine/hooks'
 import '@fortawesome/fontawesome-free/css/fontawesome.min.css'
 import '@fortawesome/fontawesome-free/css/solid.min.css'
 import CollegeMemberships, { type College } from './CollegeMemberships'
-import SchoolWorkspace from './SchoolWorkspace'
 import Dashboard from './Dashboard'
 import ChangePassword from './ChangePassword'
+const schoolPages = ['colleges', 'college-admins']
+const SchoolWorkspace = lazy(() => import('./SchoolWorkspace'))
 const StudentWorkspace = lazy(() => import('./StudentWorkspace'))
 const OfferingWorkspace = lazy(() => import('./OfferingWorkspace'))
 const LOScores = lazy(() => import('./LOScores'))
 
 type Props = {
+  userId: string
   name: string
   superAdmin: boolean
   busy: boolean
@@ -29,11 +31,16 @@ const Trimesters = lazy(() => import('./Trimesters'))
 const roles = ['Admin', 'Tutor', 'Student']
 const Courses = lazy(() => import('./Courses'))
 
-export default function Portal({ name, superAdmin, busy, error, logout, hasPassword, changePassword }: Props) {
+export default function Portal({ userId, name, superAdmin, busy, error, logout, hasPassword, changePassword }: Props) {
   const initial = useRef(true)
+  const [membershipLoaded, setMembershipLoaded] = useState(false)
+  const roleKey = 'lota:role:' + userId + ':'
   const [college, setCollege] = useState<College>()
   const [role, setRole] = useState(superAdmin ? 'SuperAdmin' : '')
-  const [section, setSection] = useState(location.pathname === '/change-password' ? 'change-password' : 'dashboard')
+  const [section, setSection] = useState(() => {
+    const page = location.pathname.slice(1)
+    return page === 'change-password' || (superAdmin && schoolPages.includes(page)) ? page : 'dashboard'
+  })
   const [previous, setPrevious] = useState({ section: 'dashboard', url: '/' })
   const [courseVisit, setCourseVisit] = useState(0)
   const [open, setOpen] = useState(false)
@@ -44,10 +51,10 @@ export default function Portal({ name, superAdmin, busy, error, logout, hasPassw
   const admin = role === 'Admin', tutor = role === 'Tutor'
   const available = roles.filter(r => college?.roles.includes(r))
   const navigate = useCallback((id: string) => {
-    if (linkedPages.includes(id)) {
+    if (linkedPages.includes(id) || schoolPages.includes(id)) {
       if (location.pathname !== '/' + id) history.replaceState(null, '', '/' + id)
       if (id === 'trimesters' || id === 'qualifications') setPrograms(true)
-    } else if (linkedPages.includes(location.pathname.slice(1))) {
+    } else if (linkedPages.includes(location.pathname.slice(1)) || schoolPages.includes(location.pathname.slice(1))) {
       history.replaceState(null, '', '/')
     }
     setSection(id)
@@ -56,15 +63,20 @@ export default function Portal({ name, superAdmin, busy, error, logout, hasPassw
     window.scrollTo(0, 0)
   }, [])
   const selectCollege = useCallback((next?: College) => {
+    setMembershipLoaded(true)
     setCollege(next)
     const page = location.pathname.slice(1)
     const targetRole = page.startsWith('tutor-') ? 'Tutor' : page === 'student-results' ? 'Student' : 'Admin'
-    const deepLink = initial.current && linkedPages.includes(page) && next?.roles.includes(targetRole)
-    setRole(deepLink ? targetRole : roles.find(r => next?.roles.includes(r)) ?? '')
+    const deepLink = initial.current && page !== 'change-password' && linkedPages.includes(page) && next?.roles.includes(targetRole)
+    const remembered = next && sessionStorage.getItem(roleKey + next.id)
+    const availableRoles = roles.filter(r => next?.roles.includes(r))
+    const active = deepLink ? targetRole : availableRoles.find(r => r === remembered) ?? availableRoles[0] ?? ''
+    setRole(active)
+    if (next && active) sessionStorage.setItem(roleKey + next.id, active)
     initial.current = false
     if (page === 'change-password') setPrevious({ section: 'dashboard', url: '/' })
     navigate(page === 'change-password' || deepLink ? page : 'dashboard')
-  }, [navigate])
+  }, [navigate, roleKey])
 
   function item(id: string, label: string, icon: string, color: string) {
     return <button className={section === id ? 'nav-item active' : 'nav-item'}
@@ -84,6 +96,11 @@ export default function Portal({ name, superAdmin, busy, error, logout, hasPassw
     {!mobile && <h2>Navigation</h2>}
     <hr />
     {item('dashboard', 'Dashboard', 'home', '#0d6efd')}
+    {superAdmin && <>
+      {divider}
+      {item('colleges', 'Manage Colleges', 'university', '#198754')}
+      {item('college-admins', 'College Administrators', 'user-shield', '#6610f2')}
+    </>}
     {admin && <>
       {divider}
       <button className="nav-item" aria-expanded={programs} aria-controls="programs" onClick={() => setPrograms(!programs)}>
@@ -124,9 +141,9 @@ export default function Portal({ name, superAdmin, busy, error, logout, hasPassw
         <img src="/image/logo.jpg" alt="" /> LOTA {role} Portal
       </button>
       <div className="portal-actions">
-        {!superAdmin && <CollegeMemberships onSelect={selectCollege} />}
+        {!superAdmin && <CollegeMemberships userId={userId} onSelect={selectCollege} />}
         {available.length > 1 && <label className="college-switcher">Role
-          <select value={role} onChange={event => { setRole(event.target.value); navigate('dashboard') }}>
+          <select value={role} onChange={event => { if (college) sessionStorage.setItem(roleKey + college.id, event.target.value); setRole(event.target.value); navigate('dashboard') }}>
             {available.map(r => <option key={r}>{r}</option>)}
           </select>
         </label>}
@@ -142,7 +159,11 @@ export default function Portal({ name, superAdmin, busy, error, logout, hasPassw
         history.replaceState(null, '', previous.url)
         navigate(previous.section)
       }} />}
-      {section === 'dashboard' && superAdmin && <SchoolWorkspace />}
+      {superAdmin && (section === 'dashboard' || schoolPages.includes(section)) &&
+        <Suspense fallback="Loading school administration…">
+          <SchoolWorkspace section={section} today={today} navigate={navigate} />
+        </Suspense>}
+      {section === 'dashboard' && membershipLoaded && !college && <Alert>No active college membership. Please contact your administrator.</Alert>}
       {section === 'dashboard' && college && !role && <Alert>No workspace role assigned. Please contact an administrator.</Alert>}
       {college && role && <>
         {section === 'dashboard' && <Dashboard college={{ ...college, roles: [role] }} userName={name}

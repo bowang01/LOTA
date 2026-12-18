@@ -31,7 +31,7 @@ public sealed partial class CollegeWorkspaceController
         if (memberRole == Roles.Role_Tutor && (string.IsNullOrWhiteSpace(request.FirstName) || string.IsNullOrWhiteSpace(request.LastName)))
             return BadRequest(new { message = "Enter both names." });
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        var user = await db.CollegeMemberships.Where(m => m.CollegeId == collegeId && m.UserId == userId
+        var user = await db.BusinessMemberships.Where(m => m.CollegeId == collegeId && m.UserId == userId
             && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == memberRole))
             .Select(m => m.User).SingleOrDefaultAsync(ct);
         if (user == null) return NotFound();

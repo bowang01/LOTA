@@ -20,7 +20,7 @@ public sealed class CollegeStudentController(ApplicationDbContext db) : Controll
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
-        var student = await db.CollegeMemberships.AsNoTracking()
+        var student = await db.BusinessMemberships.AsNoTracking()
             .Where(m => m.CollegeId == collegeId && m.UserId == userId && m.IsActive && m.User.IsActive
                 && m.Roles.Any(r => r.Role == Roles.Role_Student))
             .Select(m => new { m.User.FirstName, m.User.LastName, m.User.StudentNo, m.User.Email })

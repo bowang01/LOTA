@@ -38,7 +38,7 @@ public sealed class CollegesController(CollegeAccessService access, ApplicationD
     public async Task<IActionResult> Members(Guid collegeId, CancellationToken cancellationToken)
     {
         Response.Headers.CacheControl = "no-store";
-        var members = await db.CollegeMemberships.AsNoTracking()
+        var members = await db.BusinessMemberships.AsNoTracking()
             .Where(m => m.CollegeId == collegeId)
             .OrderBy(m => m.User.LastName).ThenBy(m => m.User.FirstName)
             .Select(m => new

@@ -36,7 +36,7 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
         if (mappings.Count != await db.AssessmentLearningOutcome.CountAsync(m => m.AssessmentId == assessmentId, cancellationToken))
             return Conflict(new { message = "Assessment learning outcome ownership is inconsistent." });
         var students = await db.StudentCourse.AsNoTracking().Where(s => s.CollegeId == collegeId && s.CourseOfferingId == assessment.CourseOfferingId && s.TrimesterId == assessment.TrimesterId && s.IsActive == true
-            && db.CollegeMemberships.Any(m => m.CollegeId == collegeId && m.UserId == s.StudentId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student)))
+            && db.BusinessMemberships.Any(m => m.CollegeId == collegeId && m.UserId == s.StudentId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student)))
             .Select(s => new { s.StudentId, s.Student.FirstName, s.Student.LastName, s.Student.Email, s.Student.StudentNo }).ToListAsync(cancellationToken);
         var studentIds = students.Select(s => s.StudentId).ToArray();
         var scores = await db.StudentAssessmentScore.AsNoTracking().Where(s => s.CollegeId == collegeId && s.AssessmentId == assessmentId && studentIds.Contains(s.StudentId))
@@ -84,7 +84,7 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
         var ids = rows.Select(r => r.StudentId).ToArray();
         var enrolled = await db.StudentCourse.Where(s => s.CollegeId == collegeId && s.CourseOfferingId == assessment.CourseOfferingId
             && s.TrimesterId == assessment.TrimesterId && ids.Contains(s.StudentId) && s.IsActive == true
-            && db.CollegeMemberships.Any(m => m.CollegeId == collegeId && m.UserId == s.StudentId && m.IsActive && m.User.IsActive
+            && db.BusinessMemberships.Any(m => m.CollegeId == collegeId && m.UserId == s.StudentId && m.IsActive && m.User.IsActive
                 && m.Roles.Any(r => r.Role == Roles.Role_Student))).Select(s => s.StudentId).Distinct().ToListAsync(cancellationToken);
         if (ids.Except(enrolled).Any())
             return BadRequest(new { message = "Students must be active members enrolled in this offering." });
@@ -143,7 +143,7 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
             .Select(a => new { a.CourseOfferingId, a.TrimesterId, a.TrimesterCourse!.CourseId, a.TrimesterCourse.TutorId, Active = a.TrimesterCourse.IsActive == true }).SingleOrDefaultAsync(cancellationToken);
         if (assessment is null || await GetPermission(collegeId, assessment.TutorId, assessment.Active, cancellationToken) is null) return NotFound();
         if (!await db.StudentCourse.AnyAsync(s => s.CollegeId == collegeId && s.CourseOfferingId == assessment.CourseOfferingId && s.TrimesterId == assessment.TrimesterId && s.StudentId == studentId && s.IsActive == true, cancellationToken)
-            || !await db.CollegeMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == studentId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student), cancellationToken))
+            || !await db.BusinessMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == studentId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student), cancellationToken))
             return BadRequest(new { message = "Student must be an active member enrolled in this offering." });
         var mapping = await db.AssessmentLearningOutcome.AsNoTracking().SingleOrDefaultAsync(m => m.Id == request.MappingId && m.AssessmentId == assessmentId
             && m.CollegeId == collegeId && m.LearningOutcome != null && m.LearningOutcome.CollegeId == collegeId && m.LearningOutcome.CourseId == assessment.CourseId, cancellationToken);
@@ -177,7 +177,7 @@ public sealed class CollegeScoresController(ApplicationDbContext db, CollegeAcce
         if (offering == null || await GetPermission(collegeId, offering.TutorId, offering.IsActive == true, ct) == null) return NotFound();
         if (!await db.StudentCourse.AnyAsync(s => s.CollegeId == collegeId && s.CourseOfferingId == offeringId && s.IsActive == true
             && s.TrimesterId == offering.TrimesterId && s.StudentId == studentId, ct)
-            || !await db.CollegeMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == studentId && m.IsActive
+            || !await db.BusinessMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == studentId && m.IsActive
                 && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student), ct)) return NotFound();
 
         var assessments = await db.Assessment.Where(a => a.CollegeId == collegeId && a.CourseOfferingId == offeringId

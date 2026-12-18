@@ -256,8 +256,8 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
         .Where(o => o.CollegeId == collegeId && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId)
         .Select(o => new { o.Id, o.CourseId, o.TrimesterId, o.IsActive, o.Course.CourseCode, o.Course.CourseName,
             o.Trimester.AcademicYear, o.Trimester.TrimesterNumber,
-            TutorId = o.TutorId != null && db.CollegeMemberships.Any(m => m.CollegeId == collegeId && m.UserId == o.TutorId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor)) ? o.TutorId : null,
-            TutorName = o.TutorId != null && db.CollegeMemberships.Any(m => m.CollegeId == collegeId && m.UserId == o.TutorId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor))
+            TutorId = o.TutorId != null && db.BusinessMemberships.Any(m => m.CollegeId == collegeId && m.UserId == o.TutorId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor)) ? o.TutorId : null,
+            TutorName = o.TutorId != null && db.BusinessMemberships.Any(m => m.CollegeId == collegeId && m.UserId == o.TutorId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor))
                 ? o.Tutor!.FirstName + " " + o.Tutor.LastName : null })
         .ToListAsync(cancellationToken));
 
@@ -304,7 +304,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
         if (!await db.Course.AnyAsync(c => c.Id == request.CourseId && c.CollegeId == collegeId && c.IsActive, cancellationToken)
             || !await db.Trimester.AnyAsync(t => t.Id == request.TrimesterId && t.CollegeId == collegeId && t.IsActive, cancellationToken))
             return BadRequest(new { message = "Select an active course and trimester in this college." });
-        if (!string.IsNullOrWhiteSpace(request.TutorId) && !await db.CollegeMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == request.TutorId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor), cancellationToken))
+        if (!string.IsNullOrWhiteSpace(request.TutorId) && !await db.BusinessMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == request.TutorId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Tutor), cancellationToken))
             return BadRequest(new { message = "Select an active tutor in this college." });
         if (await db.TrimesterCourse.AnyAsync(o => o.CollegeId == collegeId && o.CourseId == request.CourseId && o.TrimesterId == request.TrimesterId && o.Id != exceptId, cancellationToken))
             return Conflict(new { message = "This course is already offered in that trimester." });
@@ -317,7 +317,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
         if (!await db.TrimesterCourse.AnyAsync(o => o.Id == offeringId && o.CollegeId == collegeId, cancellationToken)) return NotFound();
         var students = await db.StudentCourse.AsNoTracking()
             .Where(s => s.CollegeId == collegeId && s.CourseOfferingId == offeringId && s.IsActive == true
-                && db.CollegeMemberships.Any(m => m.CollegeId == collegeId && m.UserId == s.StudentId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student)))
+                && db.BusinessMemberships.Any(m => m.CollegeId == collegeId && m.UserId == s.StudentId && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student)))
             .Select(s => new { s.Id, s.StudentId, s.Student.FirstName, s.Student.LastName, s.Student.Email, s.Student.StudentNo })
             .ToListAsync(cancellationToken);
         return Ok(students);
@@ -332,7 +332,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
             .SingleOrDefaultAsync(o => o.Id == offeringId && o.CollegeId == collegeId && o.IsActive == true
                 && o.Course.CollegeId == collegeId && o.Trimester.CollegeId == collegeId, cancellationToken);
         if (offering is null) return NotFound();
-        if (!await db.CollegeMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == request.StudentId
+        if (!await db.BusinessMemberships.AnyAsync(m => m.CollegeId == collegeId && m.UserId == request.StudentId
                 && m.IsActive && m.User.IsActive && m.Roles.Any(r => r.Role == Roles.Role_Student), cancellationToken))
             return BadRequest(new { message = "Select an active student in this college." });
         if (await db.StudentCourse.AnyAsync(s => s.CollegeId == collegeId && s.CourseOfferingId == offeringId && s.StudentId == request.StudentId, cancellationToken))
@@ -372,7 +372,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
         => ListMembers(collegeId, Roles.Role_Tutor, includeInactive, cancellationToken);
 
     private async Task<IActionResult> ListMembers(Guid collegeId, string memberRole, bool includeInactive, CancellationToken cancellationToken)
-        => Ok(await db.CollegeMemberships.AsNoTracking()
+        => Ok(await db.BusinessMemberships.AsNoTracking()
         .Where(m => m.CollegeId == collegeId && (includeInactive || (m.IsActive && m.User.IsActive)) && m.Roles.Any(r => r.Role == memberRole))
         .OrderBy(m => m.User.LastName).ThenBy(m => m.User.FirstName).ThenBy(m => m.User.Email)
         .Select(m => new { m.User.Id, m.User.FirstName, m.User.LastName, m.User.Email,
@@ -392,7 +392,7 @@ public sealed partial class CollegeWorkspaceController(ApplicationDbContext db, 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var user = await users.FindByEmailAsync(request.Email.Trim());
         if (user is null || !user.IsActive) return NotFound(new { message = "An active account with that email was not found." });
-        if (await IsRestrictedAccount(user)) return Conflict(new { message = "This account is reserved for platform or school administration." });
+        if (await IsRestrictedAccount(user)) return Conflict(new { message = "This account is reserved for school administration." });
         var membership = await db.CollegeMemberships.Include(m => m.Roles)
             .SingleOrDefaultAsync(m => m.CollegeId == collegeId && m.UserId == user.Id, cancellationToken);
         if (membership is not null && !membership.IsActive)

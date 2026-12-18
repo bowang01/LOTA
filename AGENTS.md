@@ -9,6 +9,11 @@ LOTA is an ASP.NET Core 8 MVC application being migrated to a React/TypeScript f
 - `LOTA.Model`: entities and DTOs; `LOTA.Test`: xUnit tests.
 - Read `docs/architecture.md`, `docs/domain-model.md`, `docs/api-conventions.md`, and `docs/development.md` for context.
 
+## Documentation
+
+- Write all project documentation in English, including new files and updates to existing guides, architecture decisions, and local setup notes.
+- See [Roles and permissions](docs/roles.md) for role scope, assignment, and access checks.
+
 ## Changes and verification
 
 - Preserve existing behaviour until its replacement is explicitly migrated. Do not represent legacy endpoints as tenant-safe.
