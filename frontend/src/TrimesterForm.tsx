@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useState, type FormEvent } from 'react'
 import { Alert, Button, Group, Modal, NativeSelect, SimpleGrid, Stack, Text } from '@mantine/core'
 import type { Trimester } from './Trimesters'
@@ -30,12 +31,12 @@ export default function TrimesterForm({ path, collegeName, dialog, onCancel, onS
     setError('')
     setBusy(true)
     try {
-      const csrf = await fetch('/api/auth/csrf', { cache: 'no-store' })
+      const csrf = await apiFetch('/api/auth/csrf', { cache: 'no-store' })
       if (!csrf.ok) throw new Error('Unable to obtain a security token.')
       const { token } = await csrf.json()
       const suffix = deleting ? '/delete' : editing ? '/' + encodeURIComponent(editing.id) : ''
       const body = deleting ? { ids: deleting.map(row => row.id) } : { academicYear: Number(year), trimesterNumber: Number(number) }
-      const response = await fetch(path + suffix, {
+      const response = await apiFetch(path + suffix, {
         method: editing ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
         body: JSON.stringify(body),

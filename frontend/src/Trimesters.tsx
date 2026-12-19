@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useEffect, useState } from 'react'
 import { ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Loader, Paper, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import TrimesterForm, { type Dialog } from './TrimesterForm'
@@ -34,7 +35,7 @@ export default function Trimesters({ collegeId, collegeName }: { collegeId: stri
       setError('')
       try {
         if (search && !/^\d{4}$/.test(search)) throw new Error('Enter a four-digit academic year.')
-        const response = await fetch(path + (search ? '?academicYear=' + search : ''), { cache: 'no-store', signal: abort.signal })
+        const response = await apiFetch(path + (search ? '?academicYear=' + search : ''), { cache: 'no-store', signal: abort.signal })
         if (!response.ok) throw new Error('Unable to load trimesters.')
         const records = await response.json()
         if (!abort.signal.aborted) setRows(records)

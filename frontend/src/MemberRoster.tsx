@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useEffect, useState } from 'react'
 import { ActionIcon, Alert, Badge, Button, Checkbox, Group, Loader, Pagination, Paper, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import MemberDialog, { type Dialog, type Member, type MemberRole } from './MemberDialog'
@@ -21,7 +22,7 @@ export default function MemberRoster({ collegeId, collegeName, role }: { college
 
   useEffect(() => {
     const abort = new AbortController()
-    fetch(base + '/' + resource + '?includeInactive=true', { cache: 'no-store', signal: abort.signal })
+    apiFetch(base + '/' + resource + '?includeInactive=true', { cache: 'no-store', signal: abort.signal })
       .then(response => {
         if (!response.ok) throw new Error('Unable to load ' + resource + '.')
         return response.json()

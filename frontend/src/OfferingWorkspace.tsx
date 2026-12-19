@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { Fragment, useEffect, useState } from 'react'
 import { Alert, Badge, Button, Group, Loader, Modal, Paper, Select, Stack, Switch, Table, Text, TextInput, Title } from '@mantine/core'
 import { CourseDialog, Icon } from './CourseControls'
@@ -56,7 +57,7 @@ function Results({ group, collegeId, base }: { group: AssessmentGroup; collegeId
   useEffect(() => {
     const abort = new AbortController()
     Promise.all(assessments.map(async a => {
-      const r = await fetch(base + '/assessments/' + encodeURIComponent(a.id) + '/scores', { signal: abort.signal, cache: 'no-store' })
+      const r = await apiFetch(base + '/assessments/' + encodeURIComponent(a.id) + '/scores', { signal: abort.signal, cache: 'no-store' })
       if (!r.ok) throw new Error('Unable to load all assessments. Check your access and try again.')
       return r.json() as Promise<Sheet>
     })).then(data => { if (!abort.signal.aborted) setSheets(data) })

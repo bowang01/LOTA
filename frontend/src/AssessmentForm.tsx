@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox, Group, Loader, Paper, Select, SimpleGrid, Stack, Text, TextInput, Title } from '@mantine/core'
 import { CourseDialog } from './CourseControls'
@@ -21,7 +22,7 @@ export default function AssessmentForm(props: Props) {
   useEffect(() => {
     if (!item || !group) return
     const controller = new AbortController()
-    fetch(base + '/offerings/' + encodeURIComponent(group.id) + '/assessments/' + encodeURIComponent(item.id),
+    apiFetch(base + '/offerings/' + encodeURIComponent(group.id) + '/assessments/' + encodeURIComponent(item.id),
       { cache: 'no-store', signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error('Unable to load this assessment. Refresh the list and try again.')

@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Alert, Button, Group, Modal, NativeSelect, SimpleGrid, Stack, Text, TextInput } from '@mantine/core'
 
@@ -20,10 +21,10 @@ type Props = {
 }
 
 async function submit(path: string, method: string, body?: object) {
-  const csrf = await fetch('/api/auth/csrf', { cache: 'no-store' })
+  const csrf = await apiFetch('/api/auth/csrf', { cache: 'no-store' })
   if (!csrf.ok) throw new Error('Unable to obtain a security token.')
   const { token } = await csrf.json()
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method, headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
     body: JSON.stringify(body),
   })
@@ -51,7 +52,7 @@ export default function QualificationForm({ base, collegeName, dialog, onCancel,
   useEffect(() => {
     if (deleting) return
     const abort = new AbortController()
-    fetch(base + '/qualification-types', { cache: 'no-store', signal: abort.signal })
+    apiFetch(base + '/qualification-types', { cache: 'no-store', signal: abort.signal })
       .then(response => {
         if (!response.ok) throw new Error('Unable to load qualification types.')
         return response.json()

@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from './api'
 import { useState, type FormEvent } from 'react'
 import { Alert, Button, FileInput, Group, Modal, PasswordInput, SegmentedControl, SimpleGrid, Stack, Text, TextInput } from '@mantine/core'
 
@@ -8,12 +9,12 @@ type Report = { created: number; errors: string[]; warnings: string[] }
 type Props = { base: string; role: MemberRole; collegeName: string; dialog: Dialog; onClose: () => void; onSaved: (message: string) => void }
 
 async function send(url: string, method: string, data: object) {
-  const csrf = await fetch('/api/auth/csrf', { cache: 'no-store' })
+  const csrf = await apiFetch('/api/auth/csrf', { cache: 'no-store' })
   if (!csrf.ok) throw new Error('Unable to obtain a security token.')
   const { token } = await csrf.json()
   const headers = new Headers({ 'X-CSRF-TOKEN': token })
   if (!(data instanceof FormData)) headers.set('Content-Type', 'application/json')
-  const response = await fetch(url, { method, headers, body: data instanceof FormData ? data : JSON.stringify(data) })
+  const response = await apiFetch(url, { method, headers, body: data instanceof FormData ? data : JSON.stringify(data) })
   if (!response.ok) {
     const error = await response.json().catch(() => null)
     throw new Error(error?.message ?? 'Unable to complete the operation. Check the details and try again.')
@@ -109,7 +110,7 @@ export default function MemberDialog({ base, role, collegeName, dialog, onClose,
           {' '}New accounts receive a password setup link when email delivery is configured.
           For existing accounts, use Add {role} → Assign existing account.
         </Alert>
-        <Button component="a" href={path + '/template'} download variant="outline" color="blue" w="fit-content"
+        <Button component="a" href={apiUrl(path + '/template')} download variant="outline" color="blue" w="fit-content"
           leftSection={<i aria-hidden="true" className="fas fa-download" />}>Download Template</Button>
       </> : <>
         {!editing && <SegmentedControl value={account} disabled={busy} onChange={value => { setAccount(value); setError('') }}

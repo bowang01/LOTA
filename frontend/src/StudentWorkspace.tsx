@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useEffect, useState } from 'react'
 import { Alert, Badge, Group, Loader, Paper, Select, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
 import { Icon } from './CourseControls'
@@ -20,7 +21,7 @@ export default function StudentWorkspace({ collegeId }: { collegeId: string }) {
   const [id, setId] = useState<string | null>(() => new URLSearchParams(location.search).get('courseOfferingId'))
   useEffect(() => {
     const abort = new AbortController()
-    fetch('/api/colleges/' + encodeURIComponent(collegeId) + '/student/results', { cache: 'no-store', signal: abort.signal })
+    apiFetch('/api/colleges/' + encodeURIComponent(collegeId) + '/student/results', { cache: 'no-store', signal: abort.signal })
       .then(async r => { if (!r.ok) throw new Error('Unable to load results. Please try again later.'); return r.json() })
       .then(result => { if (!abort.signal.aborted) setData(result) })
       .catch(e => { if (!abort.signal.aborted) setError(e.message) })

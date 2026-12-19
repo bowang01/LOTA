@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { apiFetch } from './api'
 
 export type Outcome = { id?: string; loName: string; description: string }
 export type Course = {
@@ -26,7 +27,7 @@ export function useRecords<T>(path: string, version = 0) {
   useEffect(() => {
     if (!path) return
     const abort = new AbortController()
-    fetch(path, { cache: 'no-store', signal: abort.signal })
+    apiFetch(path, { cache: 'no-store', signal: abort.signal })
       .then(async response => {
         if (!response.ok) throw new Error('Unable to load records. Check your access and try again.')
         const data = await response.json()
@@ -38,12 +39,12 @@ export function useRecords<T>(path: string, version = 0) {
 }
 
 export async function write(path: string, method: string, body?: object) {
-  const csrf = await fetch('/api/auth/csrf', { cache: 'no-store' })
+  const csrf = await apiFetch('/api/auth/csrf', { cache: 'no-store' })
   if (!csrf.ok) throw new Error('Unable to obtain a security token.')
   const { token } = await csrf.json()
   const headers = new Headers({ 'X-CSRF-TOKEN': token })
   if (!(body instanceof FormData)) headers.set('Content-Type', 'application/json')
-  const response = await fetch(path, { method, headers, body: body instanceof FormData ? body : JSON.stringify(body) })
+  const response = await apiFetch(path, { method, headers, body: body instanceof FormData ? body : JSON.stringify(body) })
   if (!response.ok) {
     const details = await response.json().catch(() => null)
     throw new Error(details?.message || Object.values(details?.errors ?? {}).flat().join(' ') || 'Unable to save changes. Refresh and try again.')

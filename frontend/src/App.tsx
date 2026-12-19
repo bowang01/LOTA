@@ -2,22 +2,24 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Alert, Button, Checkbox, CircularProgress, Container, FormControlLabel, Link, Paper, Stack, TextField, Typography } from './ui'
 import Portal from './Portal'
 import ChangePassword from './ChangePassword'
+import { apiFetch, inVisitorMode, setVisitorMode } from './api'
 
 type Session = { hasPassword: boolean; displayName?: string; userId: string; userName: string | null; mustChangePassword: boolean; roles: string[] }
 type State = { status: 'loading' | 'signedOut' | 'error' } | { status: 'signedIn'; session: Session }
+type VisitorAccounts = { password: string; accounts: { role: string; email: string }[] }
 
 async function getSession(signal?: AbortSignal): Promise<State> {
-  const response = await fetch('/api/auth/me', { credentials: 'same-origin', signal })
+  const response = await apiFetch('/api/auth/me', { credentials: 'same-origin', signal })
   if (response.status === 401) return { status: 'signedOut' }
   if (!response.ok) throw new Error('Unable to check your session.')
   return { status: 'signedIn', session: await response.json() as Session }
 }
 
 async function post(path: string, body?: object): Promise<void> {
-  const tokenResponse = await fetch('/api/auth/csrf', { credentials: 'same-origin', cache: 'no-store' })
+  const tokenResponse = await apiFetch('/api/auth/csrf', { credentials: 'same-origin', cache: 'no-store' })
   if (!tokenResponse.ok) throw new Error('Unable to start the request. Please try again.')
   const { token } = await tokenResponse.json() as { token: string }
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
     body: body ? JSON.stringify(body) : undefined,
@@ -36,9 +38,18 @@ function App() {
   const [password, setPassword] = useState('')
   const [notice, setNotice] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
+  const [visitor, setVisitor] = useState<VisitorAccounts>()
+  const [showVisitor, setShowVisitor] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     getSession(controller.signal).then(setState).catch(() => { if (!controller.signal.aborted) setState({ status: 'error' }) })
+    return () => controller.abort()
+  }, [])
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/api/visitor', { credentials: 'same-origin', signal: controller.signal })
+      .then(response => response.ok ? response.json() as Promise<VisitorAccounts> : undefined)
+      .then(setVisitor).catch(() => {})
     return () => controller.abort()
   }, [])
 
@@ -47,6 +58,7 @@ function App() {
     setError(''); setBusy(true)
     try {
       setNotice('')
+      setVisitorMode(false)
       await post('/api/auth/login', { email, password, rememberMe })
       setPassword('')
       setState(await getSession())
@@ -54,9 +66,22 @@ function App() {
     finally { setBusy(false) }
   }
 
+  async function enterVisitor(email: string) {
+    if (!visitor) return
+    setError(''); setBusy(true)
+    setVisitorMode(true)
+    try {
+      await post('/api/auth/login', { email, password: visitor.password, rememberMe: false })
+      setState(await getSession())
+    } catch (cause) {
+      setVisitorMode(false)
+      setError(cause instanceof Error ? cause.message : 'Please try again.')
+    } finally { setBusy(false) }
+  }
+
   async function logout() {
     setError(''); setBusy(true)
-    try { await post('/api/auth/logout'); setState({ status: 'signedOut' }) }
+    try { await post('/api/auth/logout'); setVisitorMode(false); setState({ status: 'signedOut' }) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Please try again.') }
     finally { setBusy(false) }
   }
@@ -96,6 +121,19 @@ function App() {
         {notice && <Alert severity="success">{notice}</Alert>}
         {state.status === 'loading' && <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}><CircularProgress size={20} /><Typography>Checking your session...</Typography></Stack>}
         {state.status === 'error' && <Alert severity="error">Unable to check your session. Please refresh the page.</Alert>}
+        {state.status === 'error' && inVisitorMode() && <Button onClick={() => { setVisitorMode(false); location.reload() }}>Return to sign in</Button>}
+        {state.status === 'signedOut' && visitor && <div className="visitor-entry">
+          <button className="visitor-entry-toggle" type="button" aria-expanded={showVisitor}
+            aria-controls="visitor-roles" onClick={() => setShowVisitor(!showVisitor)}>
+            Visitor experience <span aria-hidden="true">{showVisitor ? '−' : '+'}</span>
+          </button>
+          <div id="visitor-roles" hidden={!showVisitor}>
+            <div className="visitor-entry-roles" role="group" aria-label="Choose a role to sign in">
+              {visitor.accounts.map(account => <Button key={account.email} type="button" disabled={busy}
+                variant="outlined" onClick={() => void enterVisitor(account.email)}>{account.role}</Button>)}
+            </div>
+          </div>
+        </div>}
         {state.status === 'signedOut' && <Stack component="form" onSubmit={handleSubmit} spacing={2}>
           <TextField label="Email" type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required fullWidth />
           <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required fullWidth />

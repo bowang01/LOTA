@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useEffect, useState } from 'react'
 import { ActionIcon, Alert, Badge, Button, Group, Loader, Paper, Stack, Table, Tabs, Text, TextInput, Title } from '@mantine/core'
 import { CourseDialog, Icon } from './CourseControls'
@@ -40,7 +41,7 @@ export default function ScoreSheet({ collegeId, assessmentId, group, explicitAss
   }, [dirty])
   useEffect(() => {
     const abort = new AbortController()
-    fetch(base, { cache: 'no-store', signal: abort.signal })
+    apiFetch(base, { cache: 'no-store', signal: abort.signal })
       .then(async r => { if (!r.ok) throw new Error('Unable to load the score sheet. Check your access and try again.'); return r.json() })
       .then(data => { if (!abort.signal.aborted) setSheet(data) })
       .catch(e => { if (!abort.signal.aborted) setError(e.message) })

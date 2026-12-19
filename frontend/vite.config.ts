@@ -5,7 +5,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react()],
   server: { proxy: Object.fromEntries(
-    ['/api', '/Identity', '/Admin', '/Tutor', '/Student', '/css', '/js', '/lib', '/images', '/LOTAWeb.styles.css']
+    ['/visitor/api', '/api', '/Identity', '/Admin', '/Tutor', '/Student', '/css', '/js', '/lib', '/images', '/LOTAWeb.styles.css']
       .map(path => [path, 'http://localhost:5002']),
   ) },
 })

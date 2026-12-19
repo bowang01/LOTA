@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useEffect, useState } from 'react'
 import { Alert } from '@mantine/core'
 
@@ -12,7 +13,7 @@ export default function CollegeMemberships({ userId, onSelect }: { userId: strin
 
   useEffect(() => {
     const abort = new AbortController()
-    fetch('/api/colleges', { credentials: 'same-origin', cache: 'no-store', signal: abort.signal })
+    apiFetch('/api/colleges', { credentials: 'same-origin', cache: 'no-store', signal: abort.signal })
       .then(async response => {
         if (!response.ok) throw new Error('Unable to load colleges.')
         return await response.json() as College[]

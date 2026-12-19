@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { ActionIcon, Alert, Button, FileInput, Group, Modal, Pagination, Select, Stack, Text, TextInput } from '@mantine/core'
 import { qualificationOptions, write, type Qualification, type Report } from './courseApi'
+import { apiUrl } from './api'
 
 export function Icon({ name }: { name: string }) {
   return <i aria-hidden="true" className={'fas fa-' + name} />
@@ -75,7 +76,7 @@ export function CourseUpload({ path, template, qualifications, close, saved }: U
       <FileInput label="Select Excel File" required accept=".xlsx,.xls" description="Up to 1,000 rows · 5 MB maximum" value={file} onChange={setFile} />
       <Alert color="blue">{qualifications ? 'Use CourseName, CourseCode and NumberOfAssessments as column headers.'
         : 'Use StudentId and Email as column headers. Provide at least one per row. Both must match the same existing college student when supplied.'}</Alert>
-      <Button component="a" href={template} download variant="outline" color="blue" leftSection={<Icon name="download" />}>Download Template</Button>
+      <Button component="a" href={apiUrl(template)} download variant="outline" color="blue" leftSection={<Icon name="download" />}>Download Template</Button>
     </>}
   </CourseDialog>
 }

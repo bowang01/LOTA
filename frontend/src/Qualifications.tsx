@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useEffect, useState } from 'react'
 import { ActionIcon, Alert, Badge, Button, Group, Loader, Paper, Stack, Table, Text, Title } from '@mantine/core'
 import QualificationForm, { type Dialog, type Qualification } from './QualificationForm'
@@ -12,7 +13,7 @@ export default function Qualifications({ collegeId, collegeName }: { collegeId: 
 
   useEffect(() => {
     const abort = new AbortController()
-    fetch(base + '/qualifications', { cache: 'no-store', signal: abort.signal })
+    apiFetch(base + '/qualifications', { cache: 'no-store', signal: abort.signal })
       .then(response => {
         if (!response.ok) throw new Error('Unable to load qualifications.')
         return response.json()

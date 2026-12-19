@@ -177,7 +177,8 @@ public sealed partial class CollegeWorkspaceController
         if (rows.Count + errors.Count == 0) return BadRequest(new { message = "No rows found." });
 
         var origin = config["FrontendOrigin"]?.TrimEnd('/');
-        var mailReady = !string.IsNullOrWhiteSpace(smtp.Value.Host) && !string.IsNullOrWhiteSpace(smtp.Value.UserName)
+        var mailReady = sender is not VisitorEmailSender
+            && !string.IsNullOrWhiteSpace(smtp.Value.Host) && !string.IsNullOrWhiteSpace(smtp.Value.UserName)
             && !string.IsNullOrWhiteSpace(origin);
         var warnings = new List<string>();
         var created = 0;

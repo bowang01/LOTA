@@ -1,3 +1,4 @@
+import { apiFetch } from './api'
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Button, Loader, Paper } from '@mantine/core'
 import type { College } from './CollegeMemberships'
@@ -38,7 +39,7 @@ function AdminDashboard({ collegeId, onNavigate }: { collegeId: string; onNaviga
     async function load() {
       try {
         const base = `/api/colleges/${encodeURIComponent(collegeId)}/workspace`
-        const responses = await Promise.all(['tutors', 'courses', 'students'].map(path => fetch(`${base}/${path}`, { credentials: 'same-origin', cache: 'no-store', signal: abort.signal })))
+        const responses = await Promise.all(['tutors', 'courses', 'students'].map(path => apiFetch(`${base}/${path}`, { credentials: 'same-origin', cache: 'no-store', signal: abort.signal })))
         if (responses.some(response => !response.ok)) throw new Error('Unable to load dashboard statistics.')
         const [tutors, courses, students] = await Promise.all(responses.map(response => response.json() as Promise<unknown>))
         if (!Array.isArray(tutors) || !Array.isArray(courses) || !Array.isArray(students)) throw new Error('Unable to load dashboard statistics.')

@@ -28,7 +28,8 @@ export default function CourseOfferings({ collegeId, courses, course, batch, bac
   if (offers.loading || terms.loading || tutors.loading) return <Loader />
 
   const mine = offers.data.filter(o => o.courseId === course?.id).sort(byYear)
-  const termId = term ?? terms.data[0]?.id ?? ''
+  const firstPopulatedTerm = batch ? undefined : terms.data.find(t => offers.data.some(o => o.trimesterId === t.id))
+  const termId = term ?? firstPopulatedTerm?.id ?? terms.data[0]?.id ?? ''
   const list = offers.data.filter(o => o.trimesterId === termId && matches(courseName(o), search)).sort((a,b) => a.courseCode.localeCompare(b.courseCode))
   const current = Math.max(1, Math.min(page, Math.ceil(list.length / 10)))
   const offering = course ? mine.find(o => o.id === selected) ?? mine[0] : list.find(o => o.id === selected)

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using LOTA.DataAccess.Repository.IRepository;
 using LOTA.Service;
 using LOTA.Model;
@@ -10,8 +11,15 @@ using LOTA.Utility;
 using LOTAWeb.Middleware;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LOTAWeb;
 
 var builder = WebApplication.CreateBuilder(args);
+var visitorEnabled = builder.Configuration.GetValue<bool>("Visitor:Enabled");
+var primaryConnection = builder.Configuration.GetConnectionString("DefaultConnection");
+var visitorConnection = visitorEnabled ? VisitorDatabase.ConnectionString(primaryConnection) : null;
+builder.Services.AddScoped<VisitorSession>();
+builder.Services.AddSingleton<VisitorGate>();
+if (visitorEnabled) builder.Services.AddHostedService<VisitorMidnightReset>();
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -20,8 +28,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownProxies.Clear();
 });
 // add sqlserver
-builder.Services.AddDbContext<ApplicationDbContext>(options =>
-options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.AddDbContext<ApplicationDbContext>((services, options) =>
+    options.UseSqlServer(services.GetRequiredService<VisitorSession>().Active ? visitorConnection : primaryConnection));
 
 
 //builder.Services.AddDefaultIdentity<IdentityUser>(options => options.SignIn.RequireConfirmedAccount = true).AddEntityFrameworkStores<ApplicationDbContext>();
@@ -30,6 +38,19 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>().AddEntityFramework
 builder.Services.AddAntiforgery(options => options.HeaderName = "X-CSRF-TOKEN");
 // add authentication page
 builder.Services.ConfigureApplicationCookie(options =>
+{
+    options.ForwardDefaultSelector = context =>
+        context.RequestServices.GetRequiredService<VisitorSession>().Active ? VisitorSession.Scheme : null;
+    ConfigureCookie(options);
+});
+builder.Services.AddAuthentication().AddCookie(VisitorSession.Scheme, options =>
+{
+    options.Cookie.Name = ".LOTA.Visitor.Identity";
+    options.Events.OnValidatePrincipal = SecurityStampValidator.ValidatePrincipalAsync;
+    ConfigureCookie(options);
+});
+
+static void ConfigureCookie(CookieAuthenticationOptions options)
 {
     options.LoginPath = $"/Identity/Account/Login";
     options.LogoutPath = $"/Identity/Account/Logout";
@@ -50,7 +71,7 @@ builder.Services.ConfigureApplicationCookie(options =>
             context.Response.Redirect(context.RedirectUri);
         return Task.CompletedTask;
     };
-});
+}
 
 // Add services to the container.
 builder.Services.AddControllersWithViews()
@@ -74,7 +95,9 @@ builder.Services.AddLOTAProjectServices();
 builder.Services.Configure<SmtpOptions>(builder.Configuration.GetSection("Smtp"));
 
 // Add Email Sender for password reset functionality
-builder.Services.AddScoped<IEmailSender, EmailSender>();
+builder.Services.AddScoped<EmailSender>();
+builder.Services.AddScoped<IEmailSender>(services => services.GetRequiredService<VisitorSession>().Active
+    ? new VisitorEmailSender() : services.GetRequiredService<EmailSender>());
 builder.Services.AddScoped<ILOTAEmailSender, EmailSender>();
 
 var app = builder.Build();
@@ -84,7 +107,7 @@ app.UseForwardedHeaders();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-    db.Database.Migrate();
+    await db.Database.MigrateAsync();
 }
 
 // Configure the HTTP request pipeline, catch global exception
@@ -103,6 +126,41 @@ if (!app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseStaticFiles();
+
+app.Use(async (context, next) =>
+{
+    if (!context.Request.Path.StartsWithSegments("/visitor/api", out var suffix))
+    {
+        await next(context);
+        return;
+    }
+
+    if (!visitorEnabled || !(suffix.StartsWithSegments("/auth") || suffix.StartsWithSegments("/colleges")))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    var gate = context.RequestServices.GetRequiredService<VisitorGate>();
+    if (!await gate.TryEnterAsync(context.RequestAborted))
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        return;
+    }
+
+    try
+    {
+        if (!gate.Ready)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+        context.RequestServices.GetRequiredService<VisitorSession>().Active = true;
+        context.Request.Path = "/api" + suffix;
+        await next(context);
+    }
+    finally { gate.Exit(); }
+});
 
 app.UseRouting();
 app.UseAuthentication();
