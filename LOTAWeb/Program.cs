@@ -56,6 +56,8 @@ builder.Services.AddAuthentication().AddCookie(VisitorSession.Scheme, options =>
 
 static void ConfigureCookie(CookieAuthenticationOptions options)
 {
+    options.ExpireTimeSpan = TimeSpan.FromHours(24);
+    options.SlidingExpiration = true;
     options.LoginPath = $"/Identity/Account/Login";
     options.LogoutPath = $"/Identity/Account/Logout";
     options.AccessDeniedPath = $"/Identity/Account/AccessDenied";
