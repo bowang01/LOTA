@@ -16,7 +16,6 @@ using LOTAWeb;
 var builder = WebApplication.CreateBuilder(args);
 var visitorEnabled = builder.Configuration.GetValue<bool>("Visitor:Enabled");
 var primaryConnection = builder.Configuration.GetConnectionString("DefaultConnection");
-var visitorConnection = visitorEnabled ? VisitorDatabase.ConnectionString(primaryConnection) : null;
 builder.Services.AddScoped<VisitorSession>();
 builder.Services.AddSingleton<VisitorGate>();
 if (visitorEnabled) builder.Services.AddHostedService<VisitorMidnightReset>();
@@ -27,9 +26,14 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownNetworks.Clear();
     options.KnownProxies.Clear();
 });
-// add sqlserver
-builder.Services.AddDbContext<ApplicationDbContext>((services, options) =>
-    options.UseSqlServer(services.GetRequiredService<VisitorSession>().Active ? visitorConnection : primaryConnection));
+builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseSqlServer(primaryConnection));
+if (visitorEnabled)
+{
+    builder.Services.AddDbContext<VisitorDbContext>(options => options.UseSqlServer(primaryConnection));
+    builder.Services.AddScoped<ApplicationDbContext>(services => services.GetRequiredService<VisitorSession>().Active
+        ? new VisitorDbContext(services.GetRequiredService<DbContextOptions<VisitorDbContext>>())
+        : new ApplicationDbContext(services.GetRequiredService<DbContextOptions<ApplicationDbContext>>()));
+}
 
 
 //builder.Services.AddDefaultIdentity<IdentityUser>(options => options.SignIn.RequireConfirmedAccount = true).AddEntityFrameworkStores<ApplicationDbContext>();

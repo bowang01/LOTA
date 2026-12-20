@@ -10,13 +10,23 @@ body { color: #212529; background: #f8f9fa; }
 .login-content .mantine-Input-input { min-height: 48px; border-radius: 12px; border-width: 2px; }
 .login-content button[type=submit] { min-height: 50px; text-transform: uppercase; background: linear-gradient(135deg,#198754,#157347); border-radius: 12px; }
 .login-content a { color: #198754; }
-.visitor-entry { border: 1px solid #88bba2; border-radius: 12px; background: #edf8f1; }
-.visitor-entry-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 50px; padding: 10px 15px; border: 0; border-radius: 11px; background: transparent; color: #135b37; font: inherit; font-weight: 700; cursor: pointer; }
-.visitor-entry-toggle span { font-size: 1.3rem; line-height: 1; }
-.visitor-entry-toggle:hover { background: #d9f0e3; }
-.visitor-entry-toggle:focus-visible { outline: 2px solid #135b37; outline-offset: 3px; }
-.visitor-entry-roles { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 12px; }
-.visitor-entry-roles > button { flex: 1 0 auto; min-height: 38px; }
+.login-content .login-home-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid #a6c8b5;
+  border-radius: 8px;
+  color: #146041;
+  font-weight: 600;
+  text-decoration: none;
+}
+.login-home-link:hover { background: #e7f2e9; }
+.login-home-link:focus-visible { outline: 2px solid #146041; outline-offset: 3px; }
+.visitor-entry-roles { display: grid; gap: 10px; }
+.visitor-entry-roles > button { min-height: 44px; font-size: 1rem; }
 .portal-header { height: 80px; padding: 0 24px; display: flex; justify-content: space-between; align-items: center; background: #198754; color: white; }
 .portal-header button { color: white; background: transparent; border: 1px solid white; border-radius: 20px; padding: 5px 14px; cursor: pointer; }
 .portal-brand { display: flex; align-items: center; gap: 14px; font-weight: bold; font-size: 20px; }

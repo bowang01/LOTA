@@ -1,0 +1,109 @@
+.home-page {
+  min-height: 100vh;
+  background: #f6f8f3;
+  color: #153528;
+}
+
+.home-container {
+  width: min(1160px, 100% - 64px);
+  margin-inline: auto;
+}
+
+.home-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 80px;
+  border-bottom: 1px solid #d8e2d9;
+}
+
+.home-brand, .home-header-link, .home-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.home-brand { font-size: 1.3rem; }
+.home-brand img { border-radius: 50%; object-fit: cover; }
+.home-header-link { min-height: 44px; }
+.home-header-link:hover { text-decoration: underline; }
+.home-page a:focus-visible { outline: 2px solid #176444; outline-offset: 4px; }
+
+.home-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, 5vw, 76px);
+  padding-block: clamp(32px, 6vw, 88px);
+}
+
+.home-introduction h1 {
+  margin: 0;
+  font-size: clamp(2.5rem, 5.1vw, 4.5rem);
+  line-height: 1.04;
+  letter-spacing: -.05em;
+  text-wrap: balance;
+}
+
+.home-introduction p {
+  max-width: 46ch;
+  margin: 22px 0 26px;
+  color: #465c51;
+  font-size: clamp(1rem, 2vw, 1.2rem);
+  line-height: 1.6;
+}
+
+.home-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.home-action {
+  justify-content: center;
+  min-height: 46px;
+  padding: 8px 21px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.home-action-primary { background: #146041; color: white; }
+.home-action-primary:hover { background: #104c35; }
+.home-action-secondary { border-color: #9cb6a9; }
+.home-action-secondary:hover { background: #e6efe7; }
+
+.home-photo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 20px;
+  background: #dfe7db;
+}
+
+.home-roles { border-top: 1px solid #d8e2d9; padding-block: 28px 52px; }
+.home-roles h2 { margin: 0 0 20px; font-size: clamp(1.45rem, 3vw, 2rem); }
+.home-roles ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home-roles li { padding: 22px; border: 1px solid #d8e2d9; border-radius: 12px; background: #fff; }
+.home-roles i {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #e7f2e9;
+  color: #146041;
+}
+.home-roles h3 { margin: 12px 0 5px; font-size: 1.075rem; }
+.home-roles p { margin: 0; color: #465c51; }
+
+@media (max-width: 760px) {
+  .home-container { width: calc(100% - 36px); }
+  .home-header { min-height: 66px; }
+  .home-hero, .home-roles ul { grid-template-columns: minmax(0, 1fr); }
+  .home-photo { aspect-ratio: 16 / 10; }
+}

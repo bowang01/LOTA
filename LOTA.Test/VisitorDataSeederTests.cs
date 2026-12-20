@@ -16,20 +16,16 @@ public sealed class VisitorDataSeederTests
         await connection.OpenAsync();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connection));
+        services.AddDbContext<VisitorDbContext>(options => options.UseSqlite(connection));
+        services.AddScoped<ApplicationDbContext>(s => s.GetRequiredService<VisitorDbContext>());
         services.AddIdentityCore<ApplicationUser>().AddRoles<IdentityRole>().AddEntityFrameworkStores<ApplicationDbContext>();
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         await db.Database.EnsureCreatedAsync();
-        var id = Guid.NewGuid();
-        db.Colleges.Add(new College { Id = id, Code = "IT", Name = "it school" });
-        var migratedTerms = await db.Trimester.ToListAsync();
-        foreach (var migratedTerm in migratedTerms) migratedTerm.CollegeId = id;
-        await db.SaveChangesAsync();
-
         await VisitorDataSeeder.SeedAsync(db, users);
+        var id = (await db.Colleges.SingleAsync()).Id;
 
         foreach (var role in new[] { "Admin", "Tutor", "Student" })
         {

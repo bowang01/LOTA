@@ -8,9 +8,16 @@ namespace LOTA.DataAccess.Data
     public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     {
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
+            : this((DbContextOptions)options)
+        {
+        }
+
+        protected ApplicationDbContext(DbContextOptions options)
             : base(options)
         {
         }
+
+        protected virtual bool IncludeLegacySeedData => true;
         public DbSet<Assessment> Assessment { get; set; }
         public DbSet<AssessmentType> AssessmentType { get; set; }
         public DbSet<AssessmentLearningOutcome> AssessmentLearningOutcome { get; set; }
@@ -130,6 +137,8 @@ namespace LOTA.DataAccess.Data
                 .OnDelete(DeleteBehavior.Restrict);
 
 
+
+            if (!IncludeLegacySeedData) return;
 
             modelBuilder.Entity<ApplicationUser>().HasData(
                new ApplicationUser

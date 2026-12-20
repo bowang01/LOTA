@@ -32,10 +32,11 @@ public static class VisitorDataSeeder
 
     public static async Task SeedAsync(ApplicationDbContext db, UserManager<ApplicationUser> users)
     {
-        var college = await db.Colleges.SingleAsync(c => c.Code == "IT");
-        if (await users.FindByEmailAsync("admin@visitor.lota.test") != null)
-            throw new InvalidOperationException("Visitor seed requires a freshly migrated database.");
-        college.Name = "Demo College";
+        if (await db.Colleges.AnyAsync() || await db.Users.AnyAsync())
+            throw new InvalidOperationException("Visitor seed requires an empty schema.");
+        var college = new College { Id = Guid.NewGuid(), Code = "IT", Name = "Demo College" };
+        db.Colleges.Add(college);
+        await db.SaveChangesAsync();
 
         await AddMemberAsync("admin", "Demo", "Admin", "Admin");
         var tutors = new List<string> { await AddMemberAsync("tutor", "Demo", "Tutor", "Tutor", "DEMO-T01") };

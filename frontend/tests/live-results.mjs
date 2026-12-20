@@ -11,7 +11,7 @@ try {
     const url = new URL(route.request().url())
     await route.fulfill({ response: await route.fetch({ url: target + url.pathname + url.search }) })
   })
-  await page.goto('http://localhost:3000')
+  await page.goto('http://localhost:3000/login')
   await page.getByLabel('Email').fill('student@example.test')
   await page.getByLabel('Password').fill('TestOnly!234')
   await page.getByRole('button', { name: /sign in/i }).click()

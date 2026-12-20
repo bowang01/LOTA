@@ -66,6 +66,7 @@ public sealed class SqlServerHttpTests
             start.Environment["ConnectionStrings__DefaultConnection"] = connection;
             start.Environment["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
             start.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+            start.Environment["Visitor__Enabled"] = "true";
             start.Environment["ADMIN_EMAIL"] = "root@example.test";
             start.Environment["ADMIN_PASSWORD"] = "TestOnly!234";
             start.Environment["Admin_Email"] = "root@example.test";
@@ -82,6 +83,7 @@ public sealed class SqlServerHttpTests
             }
             await Login(client, "admin@example.test");
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/colleges/{a}/workspace/courses")).StatusCode);
+            await CheckVisitorIsolation(client, a);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/api/colleges/{b}/workspace/courses")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync($"/api/colleges/{a}/workspace/courses/cb",
                 new { name = "Cross", code = "TEST", qualificationId = "none", expectedAssessmentCount = 1 })).StatusCode);
@@ -135,6 +137,20 @@ public sealed class SqlServerHttpTests
             college.IsActive = false;
             await db.SaveChangesAsync();
             Assert.Equal(HttpStatusCode.Forbidden, (await studentClient.GetAsync($"/api/colleges/{a}/student/results")).StatusCode);
+
+            // Expire the visitor seed in this test catalog and let startup restore it.
+            await db.Database.ExecuteSqlRawAsync("""
+                UPDATE [lota_visitor].[Colleges] SET [Name] = N'Changed by a visitor';
+                UPDATE [lota_visitor].[SeedState] SET [SeedDate] = '2000-01-01';
+                """);
+            server.Kill(true);
+            await server.WaitForExitAsync();
+            server.Dispose();
+            server = Process.Start(start)!;
+            await CheckVisitorIsolation(client, a);
+            Assert.False(await db.Colleges.Where(c => c.Id == a).Select(c => c.IsActive).SingleAsync());
+            Assert.Equal("Alpha course", await db.Course.Where(c => c.Id == "ca").Select(c => c.CourseName).SingleAsync());
+            Assert.True(await db.Users.AnyAsync(u => u.Id == "admin"));
         }
         finally
         {
@@ -142,6 +158,41 @@ public sealed class SqlServerHttpTests
             server?.Dispose();
             await db.Database.EnsureDeletedAsync();
         }
+    }
+
+    private static async Task CheckVisitorIsolation(HttpClient regular, Guid regularCollege)
+    {
+        using var visitor = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer(), AllowAutoRedirect = false })
+            { BaseAddress = regular.BaseAddress };
+        var csrfPath = "/visitor/api/auth/csrf";
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var response = await visitor.GetAsync(csrfPath);
+                if (response.IsSuccessStatusCode) break;
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            }
+            catch (HttpRequestException) when (attempt < 60) { }
+            Assert.True(attempt < 60, "Visitor schema did not become ready.");
+            await Task.Delay(500);
+        }
+
+        var csrf = await visitor.GetFromJsonAsync<JsonElement>(csrfPath);
+        visitor.DefaultRequestHeaders.Add("X-CSRF-TOKEN", csrf.GetProperty("token").GetString());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await visitor.PostAsJsonAsync("/visitor/api/auth/login",
+            new { email = "admin@example.test", password = "TestOnly!234" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await visitor.PostAsJsonAsync("/visitor/api/auth/login",
+            new { email = "admin@visitor.lota.test", password = VisitorDataSeeder.Password })).StatusCode);
+        var colleges = await visitor.GetFromJsonAsync<JsonElement>("/visitor/api/colleges");
+        var demo = Assert.Single(colleges.EnumerateArray());
+        Assert.Equal("Demo College", demo.GetProperty("name").GetString());
+        var demoCollege = demo.GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.OK, (await visitor.GetAsync($"/visitor/api/colleges/{demoCollege}/workspace/courses")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.GetAsync($"/visitor/api/colleges/{regularCollege}/workspace/courses")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await visitor.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await regular.GetAsync("/visitor/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await regular.GetAsync($"/api/colleges/{demoCollege}/workspace/courses")).StatusCode);
     }
 
     private static ApplicationUser User(string id, string email)

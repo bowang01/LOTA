@@ -41,7 +41,7 @@ export default function Portal({ userId, name, superAdmin, busy, error, logout, 
     const page = location.pathname.slice(1)
     return page === 'change-password' || (superAdmin && schoolPages.includes(page)) ? page : 'dashboard'
   })
-  const [previous, setPrevious] = useState({ section: 'dashboard', url: '/' })
+  const [previous, setPrevious] = useState({ section: 'dashboard', url: '/dashboard' })
   const [courseVisit, setCourseVisit] = useState(0)
   const [open, setOpen] = useState(false)
   const [programs, setPrograms] = useState(true)
@@ -55,7 +55,7 @@ export default function Portal({ userId, name, superAdmin, busy, error, logout, 
       if (location.pathname !== '/' + id) history.replaceState(null, '', '/' + id)
       if (id === 'trimesters' || id === 'qualifications') setPrograms(true)
     } else if (linkedPages.includes(location.pathname.slice(1)) || schoolPages.includes(location.pathname.slice(1))) {
-      history.replaceState(null, '', '/')
+      history.replaceState(null, '', '/dashboard')
     }
     setSection(id)
     if (['courses','offerings'].includes(id)) setCourses(true)
@@ -74,7 +74,7 @@ export default function Portal({ userId, name, superAdmin, busy, error, logout, 
     setRole(active)
     if (next && active) sessionStorage.setItem(roleKey + next.id, active)
     initial.current = false
-    if (page === 'change-password') setPrevious({ section: 'dashboard', url: '/' })
+    if (page === 'change-password') setPrevious({ section: 'dashboard', url: '/dashboard' })
     navigate(page === 'change-password' || deepLink ? page : 'dashboard')
   }, [navigate, roleKey])
 

@@ -1,9 +1,14 @@
+using System.Data;
+using System.Security.Cryptography;
+using System.Text;
 using LOTA.DataAccess.Data;
 using LOTA.Model;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace LOTAWeb;
@@ -36,8 +41,8 @@ public sealed class VisitorMidnightReset(IServiceScopeFactory scopes, ILogger<Vi
             try
             {
                 scope.ServiceProvider.GetRequiredService<VisitorSession>().Active = true;
-                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                await VisitorDatabase.PrepareAsync(db, scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>());
+                var db = (VisitorDbContext)scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                await VisitorDatabase.PrepareAsync(db, scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), stoppingToken);
                 gate.Ready = true;
                 midnight = NextMidnightUtc(DateTimeOffset.UtcNow);
             }
@@ -54,81 +59,66 @@ public sealed class VisitorMidnightReset(IServiceScopeFactory scopes, ILogger<Vi
 
 internal static class VisitorDatabase
 {
-    public const string Catalog = "LOTA_Visitor_Demo";
-
-    public static string ConnectionString(string? primary)
+    public static async Task PrepareAsync(VisitorDbContext db, UserManager<ApplicationUser> users, CancellationToken cancellationToken)
     {
-        var connection = new SqlConnectionStringBuilder(primary);
-        if (string.IsNullOrWhiteSpace(connection.InitialCatalog)
-            || string.Equals(connection.InitialCatalog, Catalog, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The primary database must have its own catalog.");
-        connection.InitialCatalog = Catalog;
-        return connection.ConnectionString;
-    }
+        var model = db.GetService<IDesignTimeModel>().Model;
+        var relationalModel = model.GetRelationalModel();
+        if (relationalModel.Tables.Any(table => table.Schema != VisitorDbContext.Schema))
+            throw new InvalidOperationException("Every visitor table must belong to the visitor schema.");
 
-    public static async Task PrepareAsync(ApplicationDbContext db, UserManager<ApplicationUser> users)
-    {
-        var connection = new SqlConnectionStringBuilder(db.Database.GetConnectionString());
-        if (connection.InitialCatalog != Catalog)
-            throw new InvalidOperationException("Visitor mode requires its dedicated database.");
+        var operations = db.GetService<IMigrationsModelDiffer>().GetDifferences(null, relationalModel);
+        var commands = db.GetService<IMigrationsSqlGenerator>().Generate(operations, model);
+        var definition = string.Concat(commands.Select(command => command.CommandText));
+        var version = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definition)));
 
-        var today = VisitorMidnightReset.LocalDate(DateTimeOffset.UtcNow);
-        var day = today.Year * 10000 + today.Month * 100 + today.Day;
-        connection.InitialCatalog = "master";
-        await using var master = new SqlConnection(connection.ConnectionString);
-        await master.OpenAsync();
-        await using var command = master.CreateCommand();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var command = (SqlCommand)db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = (SqlTransaction)transaction.GetDbTransaction();
+        command.CommandTimeout = 90;
         command.CommandText = """
             DECLARE @result int;
-            EXEC @result = sp_getapplock @Resource = N'LOTA_Visitor_Demo initialization',
-                @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 60000;
-            IF @result < 0 THROW 50001, 'Could not lock visitor database initialization.', 1;
-            """;
-        command.CommandTimeout = 90;
-        await command.ExecuteNonQueryAsync();
-        try
-        {
-            command.CommandText = """
-                IF DB_ID(N'LOTA_Visitor_Demo') IS NULL SELECT -1;
-                ELSE IF OBJECT_ID(N'LOTA_Visitor_Demo.dbo.VisitorSeedComplete', N'U') IS NULL
-                    THROW 50001, 'The existing database has no visitor ownership marker.', 1;
-                ELSE EXEC(N'SELECT COALESCE(MAX(Id), -2) FROM [LOTA_Visitor_Demo].[dbo].[VisitorSeedComplete]');
-                """;
-            var storedDay = (int)(await command.ExecuteScalarAsync())!;
-            if (storedDay == -2 || storedDay > 0 && storedDay < day)
-            {
-                await using var visitorConnection = new SqlConnection(db.Database.GetConnectionString());
-                SqlConnection.ClearPool(visitorConnection);
-                command.CommandText = """
-                    ALTER DATABASE [LOTA_Visitor_Demo] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-                    DROP DATABASE [LOTA_Visitor_Demo];
-                    """;
-                await command.ExecuteNonQueryAsync();
-                storedDay = -1;
-            }
-            if (storedDay == -1)
-            {
-                await db.GetService<IRelationalDatabaseCreator>().CreateAsync();
-                await db.Database.ExecuteSqlRawAsync("""
-                    CREATE TABLE [VisitorSeedComplete] ([Id] int NOT NULL PRIMARY KEY);
-                    INSERT INTO [VisitorSeedComplete] ([Id]) VALUES (0);
-                    """);
-                storedDay = 0;
-            }
+            EXEC @result = sp_getapplock @Resource = N'LOTA visitor schema initialization',
+                @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 60000;
+            IF @result < 0 THROW 50001, 'Could not lock visitor schema initialization.', 1;
 
-            await db.Database.MigrateAsync();
-            if (storedDay == 0)
-            {
-                await using var transaction = await db.Database.BeginTransactionAsync();
-                await VisitorDataSeeder.SeedAsync(db, users);
-                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE [VisitorSeedComplete] SET [Id] = {day} WHERE [Id] = 0");
-                await transaction.CommitAsync();
-            }
-        }
-        finally
+            IF SCHEMA_ID(N'lota_visitor') IS NULL
+                SELECT CAST(1 AS bit);
+            ELSE IF OBJECT_ID(N'lota_visitor.SeedState', N'U') IS NULL
+                THROW 50001, 'The existing visitor schema has no ownership marker.', 1;
+            ELSE
+                EXEC sp_executesql N'SELECT CAST(CASE WHEN EXISTS (
+                    SELECT 1 FROM [lota_visitor].[SeedState] WHERE [SeedDate] >= @today AND [Version] = @version
+                ) THEN 0 ELSE 1 END AS bit)', N'@today date, @version varchar(64)', @today, @version;
+            """;
+        var today = VisitorMidnightReset.LocalDate(DateTimeOffset.UtcNow).ToDateTime(TimeOnly.MinValue);
+        command.Parameters.Add("@today", SqlDbType.Date).Value = today;
+        command.Parameters.Add("@version", SqlDbType.VarChar, 64).Value = version;
+        if ((bool)(await command.ExecuteScalarAsync(cancellationToken))!)
         {
-            command.CommandText = "EXEC sp_releaseapplock @Resource = N'LOTA_Visitor_Demo initialization', @LockOwner = 'Session'";
-            await command.ExecuteNonQueryAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                DECLARE @schema int = SCHEMA_ID(N'lota_visitor');
+                DECLARE @drop nvarchar(max);
+                SELECT @drop = STRING_AGG(CONVERT(nvarchar(max),
+                    N'ALTER TABLE [lota_visitor].' + QUOTENAME(t.name) + N' DROP CONSTRAINT ' + QUOTENAME(f.name) + N';'), N' ')
+                    FROM sys.foreign_keys AS f JOIN sys.tables AS t ON f.parent_object_id = t.object_id
+                    WHERE t.schema_id = @schema;
+                IF @drop IS NOT NULL EXEC sp_executesql @drop;
+
+                SELECT @drop = STRING_AGG(CONVERT(nvarchar(max), N'DROP TABLE [lota_visitor].' + QUOTENAME(name) + N';'), N' ')
+                    FROM sys.tables WHERE schema_id = @schema;
+                IF @drop IS NOT NULL EXEC sp_executesql @drop;
+                """, cancellationToken);
+
+            foreach (var migrationCommand in commands)
+                await db.Database.ExecuteSqlRawAsync(migrationCommand.CommandText, cancellationToken);
+
+            await VisitorDataSeeder.SeedAsync(db, users);
+            command.CommandText = """
+                CREATE TABLE [lota_visitor].[SeedState] ([SeedDate] date NOT NULL PRIMARY KEY, [Version] varchar(64) NOT NULL);
+                INSERT INTO [lota_visitor].[SeedState] ([SeedDate], [Version]) VALUES (@today, @version);
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken);
         }
+        await transaction.CommitAsync(cancellationToken);
     }
 }

@@ -50,7 +50,7 @@ try {
     assert.equal(await nav('LO Scores').count(), ['Admin', 'Tutor'].includes(name) ? 1 : 0)
     assert.equal(await nav('LO Results').count(), name === 'SuperAdmin' ? 0 : 1)
   }
-  await page.goto(home)
+  await page.goto(home + '/login')
   await checkRole('Admin')
   assert.equal(await college.inputValue(), 'a')
   await role.selectOption('Tutor')
@@ -82,7 +82,7 @@ try {
   requests.length = 0
   await page.reload()
   await checkRole('Tutor')
-  assert.equal(new URL(page.url()).pathname, '/')
+  assert.equal(new URL(page.url()).pathname, '/dashboard')
   assert.ok(!requests.some(path => path.endsWith('/student/results')))
   await college.selectOption('empty')
   await page.getByText(/No workspace role assigned/).waitFor()
